@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { getCardPrints, getCardsByIdentifiers, getDisplayImage, ScryfallApiError } from '../../api/scryfall'
+import { getCardPrints, getDisplayImage, ScryfallApiError } from '../../api/scryfall'
 import type { ScryfallCard } from '../../api/scryfallTypes'
 import { rankDeckSynergy, sortSynergyCandidates, type SynergyCandidate } from '../../engine/deckSynergy'
 import { findSimilarCards, getTagsForCard } from '../../engine/similarCards'
 import { useCardCoplays } from '../../hooks/useCardCoplays'
+import { useLoadMoreTrigger, usePagedCards } from '../../hooks/usePagedCards'
+import { SIMILAR_POOL_SIZE, useSimilarByText } from '../../hooks/useSimilarByText'
 import { SIMILAR_SORT_OPTIONS, sortSimilarMatches, type SimilarSort } from '../../engine/similarCardSort'
 import { useCommanderColorIdentity } from '../../hooks/useCommanderColorIdentity'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
@@ -23,11 +25,20 @@ import './similarCards.css'
 type Status = 'idle' | 'loading' | 'error' | 'ready'
 type Match = { card: ScryfallCard; matchCount: number; matchedTags: string[] }
 
-const MAX_MATCHES = 75
+/** Cards shown per page; scrolling to the bottom of a tab loads the next page. */
+const PAGE_SIZE = 60
+/** The most cards any tab ranks — and what a non-default sort loads in one go. */
+const POOL_SIZE = SIMILAR_POOL_SIZE
+const FIRST_PAGES: Record<SuggestionView, number> = { tags: PAGE_SIZE, synergy: PAGE_SIZE, played: PAGE_SIZE, similar: PAGE_SIZE }
 
-/** The suggestions area's three lists: cards sharing this card's tags, and two from EDHREC's page
- *  for this card (see engine/deckSynergy.ts) — the strongest pairings, and the most common ones. */
-type SuggestionView = 'tags' | 'synergy' | 'played'
+/** The suggestions area's four lists: cards sharing this card's tags; two from EDHREC's page for
+ *  this card (see engine/deckSynergy.ts) — the strongest pairings, and the most common ones; and
+ *  cards whose rules text does the same job (see engine/similarText.ts). */
+type SuggestionView = 'tags' | 'synergy' | 'played' | 'similar'
+
+function isEdhrecView(view: SuggestionView): view is 'synergy' | 'played' {
+  return view === 'synergy' || view === 'played'
+}
 
 const SUGGESTION_VIEWS: { value: SuggestionView; label: string; hint?: string }[] = [
   { value: 'tags', label: 'Suggested cards' },
@@ -41,9 +52,14 @@ const SUGGESTION_VIEWS: { value: SuggestionView; label: string; hint?: string }[
     label: 'Most played with this card',
     hint: 'What decks running this card most often include alongside it, from EDHREC.',
   },
+  {
+    value: 'similar',
+    label: 'Similar cards',
+    hint: 'Cards whose rules text does the same job — alternatives and replacements. Sort by price for budget swaps.',
+  },
 ]
 
-function edhrecCaptions(candidate: SynergyCandidate, view: SuggestionView): string[] {
+function edhrecCaptions(candidate: SynergyCandidate, view: 'synergy' | 'played'): string[] {
   const pct = candidate.playRate * 100
   const share = `In ${pct >= 1 ? Math.round(pct) : '<1'}% of its decks`
   if (view === 'played') return [share]
@@ -66,8 +82,6 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
 
   const [tagIndex, setTagIndex] = useState<TagIndexData | null>(null)
   const [indexStatus, setIndexStatus] = useState<Status>('idle')
-  const [matches, setMatches] = useState<Match[]>([])
-  const [matchesStatus, setMatchesStatus] = useState<Status>('idle')
   const [activeTag, setActiveTag] = useState<string | null>(null)
   const [sort, setSort] = useState<SimilarSort>('match')
   const [prints, setPrints] = useState<ScryfallCard[]>([])
@@ -75,31 +89,37 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
   const [selectedPrint, setSelectedPrint] = useState<ScryfallCard | null>(null)
 
   const [view, setView] = useState<SuggestionView>('tags')
+  // How far each tab has been scrolled into its pool — it grows a page at a time as the bottom of
+  // the list comes into view. A sort other than "Best match" loads the whole pool instead, since
+  // the cheapest (or A–Z first) card could be anywhere in it.
+  const [shown, setShown] = useState<Record<SuggestionView, number>>(FIRST_PAGES)
+  const loadAll = sort !== 'match'
+  const limitFor = (v: SuggestionView) => (loadAll ? POOL_SIZE : shown[v])
+
   // Fetched as soon as a card opens (one cached EDHREC request), so switching tabs is instant.
   const coplays = useCardCoplays(openCard?.name ?? null, Boolean(openCard))
   const edhrecRanked = useMemo(() => {
-    if (!openCard || view === 'tags' || coplays.coplays.length === 0) return []
-    return sortSynergyCandidates(rankDeckSynergy([{ name: openCard.name, coplays: coplays.coplays }], new Set()), view).slice(0, MAX_MATCHES)
+    if (!openCard || !isEdhrecView(view) || coplays.coplays.length === 0) return []
+    return sortSynergyCandidates(rankDeckSynergy([{ name: openCard.name, coplays: coplays.coplays }], new Set()), view).slice(0, POOL_SIZE)
   }, [openCard, view, coplays.coplays])
-  const [edhrecCards, setEdhrecCards] = useState<Map<string, ScryfallCard>>(new Map())
-  const edhrecIdsKey = edhrecRanked.map((c) => c.scryfallId).join(',')
-  // Card data for the EDHREC tab on screen: EDHREC hands over Scryfall ids directly, resolved
-  // through the same cached collection endpoint as everything else.
-  useEffect(() => {
-    if (edhrecIdsKey.length === 0) return
-    let cancelled = false
-    void getCardsByIdentifiers(edhrecIdsKey.split(',').map((id) => ({ id }))).then((resolved) => {
-      if (cancelled) return
-      setEdhrecCards((prev) => {
-        const next = new Map(prev)
-        for (const card of resolved) next.set(card.id, card)
-        return next
-      })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [edhrecIdsKey])
+  // EDHREC hands over Scryfall ids directly, resolved a page at a time through the same cached
+  // collection endpoint as everything else.
+  const edhrecPages = usePagedCards(
+    edhrecRanked.map((c) => c.scryfallId),
+    'id',
+    isEdhrecView(view) ? limitFor(view) : 0,
+  )
+  const edhrecCards = edhrecPages.cards
+
+  // "Similar cards": loaded only once that tab is opened — the first time ever, it downloads every
+  // card's rules text (~25 MB), which nobody should pay for just by right-clicking a card.
+  const byText = useSimilarByText(openCard?.oracle_id ?? null, Boolean(openCard) && view === 'similar')
+  const textPages = usePagedCards(
+    byText.matches.map((m) => m.oracleId),
+    'oracle_id',
+    view === 'similar' ? limitFor('similar') : 0,
+  )
+  const textCards = textPages.cards
 
   const saltLookupNames = useMemo(() => (openCard ? [openCard.name] : []), [openCard])
   const [saltScores] = useSaltScores(saltLookupNames)
@@ -123,42 +143,30 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
     }
   }, [openCard, tagIndex])
 
-  // Whenever the open card changes (including drilling into a match), recompute + fetch its similar cards.
-  useEffect(() => {
-    if (!openCard || !tagIndex) {
-      setMatches([])
-      setMatchesStatus('idle')
-      return
-    }
-    let cancelled = false
-    const ranked = findSimilarCards(tagIndex, openCard.oracle_id, MAX_MATCHES)
-    if (ranked.length === 0) {
-      setMatches([])
-      setMatchesStatus('ready')
-      return
-    }
+  // The tag tab's whole pool for the open card (including after drilling into a match), best first;
+  // card data for it arrives a page at a time.
+  const rankedTags = useMemo(
+    () => (openCard && tagIndex ? findSimilarCards(tagIndex, openCard.oracle_id, POOL_SIZE) : []),
+    [openCard, tagIndex],
+  )
+  const tagPages = usePagedCards(
+    rankedTags.map((r) => r.oracleId),
+    'oracle_id',
+    limitFor('tags'),
+  )
+  const matches: Match[] = rankedTags.slice(0, limitFor('tags')).flatMap((r) => {
+    const card = tagPages.cards.get(r.oracleId)
+    return card ? [{ card, matchCount: r.matchCount, matchedTags: r.matchedTags }] : []
+  })
+  const matchesStatus: Status = !openCard || !tagIndex ? 'idle' : rankedTags.length > 0 && tagPages.settled === 0 ? 'loading' : 'ready'
 
-    setMatchesStatus('loading')
-    getCardsByIdentifiers(ranked.map((r) => ({ oracle_id: r.oracleId })))
-      .then((cards) => {
-        if (cancelled) return
-        const byOracleId = new Map(cards.map((card) => [card.oracle_id, card]))
-        const ordered = ranked
-          .map((r) => {
-            const card = byOracleId.get(r.oracleId)
-            return card ? { card, matchCount: r.matchCount, matchedTags: r.matchedTags } : undefined
-          })
-          .filter((entry): entry is Match => entry !== undefined)
-        setMatches(ordered)
-        setMatchesStatus('ready')
-      })
-      .catch(() => {
-        if (!cancelled) setMatchesStatus('error')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [openCard, tagIndex])
+  // The tab on screen: whether its pool runs past what's loaded, and the scroll trigger that
+  // loads the next page (and keeps topping up a page that colour filtering thinned out).
+  const poolSize = view === 'tags' ? rankedTags.length : view === 'similar' ? byText.matches.length : edhrecRanked.length
+  const activePages = view === 'tags' ? tagPages : view === 'similar' ? textPages : edhrecPages
+  const hasMore = limitFor(view) < poolSize
+  const loadMore = useCallback(() => setShown((prev) => ({ ...prev, [view]: prev[view] + PAGE_SIZE })), [view])
+  const loadMoreRef = useLoadMoreTrigger(loadMore, !hasMore || activePages.loading)
 
   // A newly-opened card starts with no tag filter, no picked-art override, and back on the
   // default ranking — drilling into a suggestion is a fresh question, so a price sort left over
@@ -168,6 +176,7 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
     setSelectedPrint(null)
     setSort('match')
     setView('tags')
+    setShown(FIRST_PAGES)
   }, [openCard])
 
   // Every printing of the open card, for the art-selection row.
@@ -249,12 +258,27 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
   // need memoizing — and it can't be memoized here anyway, below the `if (!openCard)` return.
   const visibleMatches = sortSimilarMatches(filteredMatches, sort)
   // The EDHREC tabs, kept to the same colour identity as the tag list.
-  const edhrecVisible = edhrecRanked.flatMap((candidate) => {
+  const edhrecVisible = edhrecRanked.slice(0, isEdhrecView(view) ? limitFor(view) : 0).flatMap((candidate) => {
     const card = edhrecCards.get(candidate.scryfallId)
     if (!card) return []
     if (commanderIdentity && !card.color_identity.every((c) => commanderIdentity.has(c as Color))) return []
     return [{ candidate, card }]
   })
+  // "Similar cards": same colour filter, and the tag list's sort menu (matchCount carries the
+  // similarity as a percentage, so "Best match" means most similar).
+  const textMatches = byText.matches.slice(0, limitFor('similar')).flatMap((match) => {
+    const card = textCards.get(match.oracleId)
+    if (!card) return []
+    if (commanderIdentity && !card.color_identity.every((c) => commanderIdentity.has(c as Color))) return []
+    return [{ card, matchCount: Math.round(match.score * 100) }]
+  })
+  const visibleTextMatches = sortSimilarMatches(textMatches, sort)
+  // Sits after the active tab's last card: scrolling it into view loads the next page.
+  const loadMoreRow = hasMore ? (
+    <div ref={loadMoreRef} className="similar-cards-panel__load-more" role="status">
+      {activePages.loading ? 'Loading more cards…' : ''}
+    </div>
+  ) : null
 
   return createPortal(
     <div className="similar-cards-overlay" onClick={() => setOpenCard(null)}>
@@ -390,7 +414,7 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
                 </button>
               ))}
             </div>
-            {view === 'tags' && visibleMatches.length > 1 && (
+            {((view === 'tags' && visibleMatches.length > 1) || (view === 'similar' && visibleTextMatches.length > 1)) && (
               <label className="similar-cards-panel__sort">
                 Sort by
                 <select value={sort} onChange={(event) => setSort(event.target.value as SimilarSort)}>
@@ -403,7 +427,30 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
               </label>
             )}
           </div>
-          {view !== 'tags' && (
+          {view === 'similar' && (
+            <div className="similar-cards-panel__list">
+              <p className="search-status similar-cards-panel__view-hint">{SUGGESTION_VIEWS.find((v) => v.value === view)?.hint}</p>
+              {byText.status === 'downloading' && (
+                <p className="search-status">Downloading every card's rules text — first time only, about 25 MB…</p>
+              )}
+              {byText.status === 'loading' && <p className="search-status">Comparing rules text…</p>}
+              {byText.status === 'error' && <p className="search-status search-status--error">Couldn't load card text — check your connection.</p>}
+              {byText.status === 'ready' && visibleTextMatches.length === 0 && (
+                <p className="search-status">
+                  {byText.matches.length === 0
+                    ? 'This card has no rules text to compare.'
+                    : hasMore || textPages.loading
+                      ? 'Loading cards…'
+                      : "None of these fit your commander's color identity."}
+                </p>
+              )}
+              {visibleTextMatches.map(({ card, matchCount }) => (
+                <SimilarCardRow key={card.id} card={card} matchCount={matchCount} captionLines={[`${matchCount}% similar`]} onAdd={() => addCard(card)} />
+              ))}
+              {loadMoreRow}
+            </div>
+          )}
+          {isEdhrecView(view) && (
             <div className="similar-cards-panel__list">
               <p className="search-status similar-cards-panel__view-hint">{SUGGESTION_VIEWS.find((v) => v.value === view)?.hint}</p>
               {coplays.status === 'loading' && <p className="search-status">Loading from EDHREC…</p>}
@@ -413,22 +460,24 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
                 <p className="search-status">
                   {edhrecRanked.length === 0
                     ? 'No strong pairings for this card.'
-                    : edhrecRanked.every((c) => edhrecCards.has(c.scryfallId))
-                      ? "None of these fit your commander's color identity."
-                      : 'Loading cards…'}
+                    : hasMore || edhrecPages.loading
+                      ? 'Loading cards…'
+                      : "None of these fit your commander's color identity."}
                 </p>
               )}
               {edhrecVisible.map(({ candidate, card }) => (
                 <SimilarCardRow key={card.id} card={card} matchCount={0} captionLines={edhrecCaptions(candidate, view)} onAdd={() => addCard(card)} />
               ))}
+              {loadMoreRow}
             </div>
           )}
           <div className="similar-cards-panel__list" hidden={view !== 'tags'}>
             {matchesStatus === 'loading' && <p className="search-status">Finding similar cards…</p>}
-            {matchesStatus === 'error' && <p className="search-status search-status--error">Couldn't load similar cards.</p>}
             {matchesStatus === 'ready' && visibleMatches.length === 0 && cardTags.length > 0 && (
               <p className="search-status">
-                {matches.length > 0 && identityMatches.length === 0
+                {hasMore || tagPages.loading
+                  ? 'Loading cards…'
+                  : matches.length > 0 && identityMatches.length === 0
                   ? "No matching cards fit your commander's color identity."
                   : activeTag
                     ? 'No other cards share this tag.'
@@ -438,6 +487,7 @@ function SimilarCardsView({ onAddTagToSearch }: Props) {
             {visibleMatches.map(({ card, matchCount }) => (
               <SimilarCardRow key={card.id} card={card} matchCount={matchCount} onAdd={() => addCard(card)} />
             ))}
+            {view === 'tags' && loadMoreRow}
           </div>
         </div>
       </div>

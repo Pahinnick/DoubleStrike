@@ -140,6 +140,26 @@ panel opens (`hooks/useCardCoplays.ts`), cached a week per card in IndexedDB
 (`mtgdb-edhrec-coplays`, trimmed to the ranking fields). The engine can also sum several cards'
 pages (a whole deck) — a deck-wide window was built and dropped in favour of these tabs.
 
+A 4th tab, **Similar cards**, finds cards that *do the same job* by rules text, like MTGSimilar /
+MTG Replace / AetherSearch (`engine/similarText.ts`): Oracle text normalised (reminder text
+dropped, the card's own name and its short form → `~`), split into words + two-word phrases,
+TF-IDF weighted, cosine similarity via term postings, plus small nudges for a shared card type
+(+0.08) and close mana value (+0.05). Ranked on the uncapped score, shown capped at 100%. The
+corpus is Scryfall's **Oracle Cards** bulk file (`storage/cardTextIndex.ts`, ~25 MB gzipped JSONL,
+streamed like the Oracle Tags file; tokens, art cards, joke sets and digital-only cards skipped)
+— downloaded only when someone first opens that tab, cached a month in IndexedDB
+(`mtgdb-card-text`, ~9 MB), index rebuilt in memory once per session (~1 s; typed arrays, since
+~31k cards × ~50 terms as Maps cost 100+ MB). Shares the tag list's sort menu, so "Price (low to
+high)" gives budget replacements.
+
+**All four tabs load more as you scroll.** Each ranks a pool of up to 600 (`POOL_SIZE`; the EDHREC
+tabs are capped by the page's ~500) and shows 60 at a time: `hooks/usePagedCards.ts` fetches card
+data only for the first `limit` keys and never re-asks for one it has (the app's lookup cache
+covers Scryfall ids, not Oracle ids), and `useLoadMoreTrigger` (an IntersectionObserver on a row
+after the last tile, 400 px early) raises the limit while that row is visible — so a page thinned
+out by the commander colour filter tops itself up with no scrolling. A sort other than "Best
+match" loads the whole pool, since the cheapest card could be anywhere in it.
+
 ### Export → Tabletop Simulator (TTS) compatibility
 
 **Multi-format export, `engine/deckExport.ts`.** `ExportDeckModal.tsx` has a Format dropdown

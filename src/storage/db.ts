@@ -15,6 +15,8 @@ export const commanderPopularityStore = createStore('mtgdb-commander-popularity'
 export const edhrecRecommendationsStore = createStore('mtgdb-edhrec-recommendations', 'recommendations')
 // EDHREC's co-played cards per card (for deck synergy suggestions), keyed by card slug. Additive.
 export const edhrecCoplaysStore = createStore('mtgdb-edhrec-coplays', 'coplays')
+// Every playable card's rules text (Scryfall Oracle Cards bulk), for the "Similar cards" tab. Additive.
+export const cardTextStore = createStore('mtgdb-card-text', 'text')
 // Draft mode — saved cubes, and later a resumable in-progress draft session. Additive store, no SCHEMA_VERSION bump needed.
 export const cubesStore = createStore('mtgdb-cubes', 'cubes')
 

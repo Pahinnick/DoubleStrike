@@ -289,6 +289,15 @@
   border-color: var(--accent);
 }
 
+/* After the last tile: scrolling it into view loads the next page (see useLoadMoreTrigger). */
+.similar-cards-panel__load-more {
+  grid-column: 1 / -1;
+  min-height: 2rem;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
 /* Spans the whole grid row, above the tiles. */
 .similar-cards-panel__view-hint {
   grid-column: 1 / -1;
