@@ -110,6 +110,41 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [undo, redo, playtestOpen])
 
+  // Type-to-search: the deck editor has no letter hotkeys, so a printable key pressed while
+  // nothing editable has focus starts a fresh card search — the panel opens, the typed character
+  // becomes the query, and focus lands in the box so the rest of the word follows. Space is left
+  // alone (it activates a focused button), as are modified keys (Ctrl+Z etc. above) and anything
+  // behind a modal or in Playtest, which has its own keyboard controls.
+  useEffect(() => {
+    if (isPlaytestWindow || playtestOpen) return
+    // True between the first keystroke and focus landing in the box: a fast typist's next key can
+    // arrive in that gap, and it should extend the query rather than restart it.
+    let focusPending = false
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      if (event.key.length !== 1 || event.key === ' ') return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      if (isDismissableLayerOpen()) return
+      event.preventDefault()
+      const key = event.key
+      setSearchText((prev) => (focusPending ? prev + key : key))
+      setSearchExpanded(true)
+      focusPending = true
+      // The input may not exist yet when the panel was collapsed, so wait for the render.
+      setTimeout(() => {
+        focusPending = false
+        const input = document.querySelector<HTMLInputElement>('[data-tutorial-id="search-input"]')
+        if (!input) return
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      }, 0)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [playtestOpen])
+
   // Seamless window→inline handoff: the dedicated Playtest window asks us (the main window)
   // to take over in inline mode, then closes itself — see PlaytestView's toggle button and
   // utils/playtestWindowBridge. Only meaningful here, never on the dedicated window itself.

@@ -11,6 +11,13 @@ import { setDragCardData } from '../../utils/dragCard'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
 import { playCue } from '../../utils/sound'
 
+/** EDHREC salt runs roughly 0–4; tinted so the genuinely table-souring cards catch the eye. */
+function saltTier(salt: number): string {
+  if (salt >= 2.5) return 'is-salty'
+  if (salt >= 1.5) return 'is-spicy'
+  return ''
+}
+
 type Props = {
   deckCard: DeckCard
   snapshot: CardSnapshot | undefined
@@ -57,6 +64,7 @@ function DeckCardGridItem({
   }
 
   function openMenu(event: MouseEvent<HTMLButtonElement>) {
+    hoverHandlers.onMouseLeave()
     const rect = event.currentTarget.getBoundingClientRect()
     setMenuAnchor({ x: rect.left, y: rect.bottom + 4 })
   }
@@ -86,8 +94,11 @@ function DeckCardGridItem({
       onContextMenu={snapshot ? onContextMenu : undefined}
       draggable
       onDragStart={(event) => setDragCardData(event, { scryfallId: deckCard.scryfallId, board: deckCard.board })}
-      {...(snapshot ? hoverHandlers : {})}
-      {...(snapshot ? { onMouseEnter: handleMouseEnter } : {})}
+      // Detached while the ⋮ menu is open: the menu is portaled to <body>, but React still bubbles
+      // its mouse events up through this tile, so hovering "Set as commander" counted as hovering
+      // the card and threw the full-size preview right over the menu.
+      {...(snapshot && !menuAnchor ? hoverHandlers : {})}
+      {...(snapshot && !menuAnchor ? { onMouseEnter: handleMouseEnter } : {})}
     >
       {image ? (
         <img src={getCardImageUrl(image, cardSize)} alt={name} />
@@ -100,32 +111,63 @@ function DeckCardGridItem({
           ★
         </span>
       )}
-      {(price !== undefined || typeof salt === 'number') && (
-        <span className="deck-card-grid-item__price-salt">
-          {price !== undefined && <span>{formatUsd(price)}</span>}
-          {typeof salt === 'number' && <span title="EDHREC salt score">🧂 {salt.toFixed(1)}</span>}
-        </span>
-      )}
       <CardMarkChip mark={deckCard.mark} onSetMark={onSetMark} label={name} />
-      <div className="deck-card-grid-item__overlay">
-        <div className="deck-card-grid-item__qty">
-          <button type="button" onClick={() => onSetQuantity(deckCard.quantity - 1)} aria-label={`Decrease ${name} quantity`}>
+      {/* One frosted bar along the bottom: at rest it reads out copies / price / salt; on hover or
+          keyboard focus the stats slide away and the quantity stepper + menu slide in, in the same
+          spot, so nothing jumps. The bar also hides the big hover preview — it's where you click
+          +/−, and a full-size card popping up over the grid there is just in the way. Its own
+          mousemove/focus are kept from reaching the tile's preview handlers; moving back up onto
+          the art fires the tile's mousemove again, which re-shows the preview. */}
+      <div
+        className="deck-card-grid-item__bar"
+        onMouseEnter={hoverHandlers.onMouseLeave}
+        onMouseMove={(event) => event.stopPropagation()}
+        onFocus={(event) => event.stopPropagation()}
+      >
+        <div className="deck-card-grid-item__stats" aria-hidden="true">
+          <span
+            className={`deck-card-grid-item__count ${deckCard.quantity > 1 ? 'is-multiple' : ''}`}
+            title={`${deckCard.quantity} ${deckCard.quantity === 1 ? 'copy' : 'copies'}`}
+          >
+            ×{deckCard.quantity}
+          </span>
+          {price !== undefined && <span className="deck-card-grid-item__price">{formatUsd(price)}</span>}
+          {typeof salt === 'number' && (
+            <span className={`deck-card-grid-item__salt ${saltTier(salt)}`} title="EDHREC salt score">
+              🧂{salt.toFixed(1)}
+            </span>
+          )}
+        </div>
+        <div className="deck-card-grid-item__controls">
+          <button
+            type="button"
+            className="deck-card-grid-item__step"
+            onClick={() => onSetQuantity(deckCard.quantity - 1)}
+            aria-label={`Decrease ${name} quantity`}
+          >
             −
           </button>
-          <span>{deckCard.quantity}</span>
-          <button type="button" onClick={() => onSetQuantity(deckCard.quantity + 1)} aria-label={`Increase ${name} quantity`}>
+          <span className="deck-card-grid-item__qty-value" aria-label={`${deckCard.quantity} copies`}>
+            {deckCard.quantity}
+          </span>
+          <button
+            type="button"
+            className="deck-card-grid-item__step"
+            onClick={() => onSetQuantity(deckCard.quantity + 1)}
+            aria-label={`Increase ${name} quantity`}
+          >
             +
           </button>
+          <button
+            type="button"
+            className="deck-card-grid-item__step deck-card-grid-item__menu-trigger"
+            aria-label={`More actions for ${name}`}
+            aria-haspopup="menu"
+            onClick={openMenu}
+          >
+            ⋮
+          </button>
         </div>
-        <button
-          type="button"
-          className="deck-card-grid-item__menu-trigger"
-          aria-label={`More actions for ${name}`}
-          aria-haspopup="menu"
-          onClick={openMenu}
-        >
-          ⋮
-        </button>
       </div>
       {menuAnchor && (
         <CardContextMenu x={menuAnchor.x} y={menuAnchor.y} actions={menuActions} onClose={() => setMenuAnchor(null)} />

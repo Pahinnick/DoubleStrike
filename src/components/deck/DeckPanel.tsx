@@ -263,6 +263,11 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
         // for this commander, the same list the search pane's Recommended button opens. Unlike the
         // category recommendations above it isn't tag-driven, so it works in any grouping mode.
         const isCommanderGroup = group.label === COMMANDERS_LABEL && commanderNames.length > 0
+        // Cards in this group with a legality problem — lights the whole category red so a
+        // collapsed or scrolled-past group still tells you it's hiding something to fix.
+        const issueCount = group.entries.filter(
+          ({ deckCard }) => (cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`)?.length ?? 0) > 0,
+        ).length
         return (
           <DeckCardGroupDropZone
             key={group.label || 'all'}
@@ -280,7 +285,9 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
               dispatch({ type: 'SET_CARD_CATEGORY', scryfallId, board, category })
             }}
           >
-            <div className="deck-card-group">
+            <div
+              className={`deck-card-group ${group.label ? 'has-header' : ''} ${isCollapsed ? 'is-collapsed' : ''} ${issueCount > 0 ? 'has-issue' : ''}`}
+            >
               {group.label && (
                 <h3 className="deck-card-group__header">
                   <button
@@ -313,9 +320,18 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
                     <span className={`deck-card-group__chevron ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">
                       ▸
                     </span>
-                    {group.label}
+                    <span className="deck-card-group__label">{group.label}</span>
+                    <span className="deck-card-group__rule" aria-hidden="true" />
+                    {issueCount > 0 && (
+                      <span
+                        className="deck-card-group__issues"
+                        title={`${issueCount} ${issueCount === 1 ? 'card has' : 'cards have'} a deck error`}
+                      >
+                        ⚠ {issueCount}
+                      </span>
+                    )}
+                    <span className="deck-card-group__count">{group.entries.length}</span>
                   </button>
-                  <span className="deck-card-group__count">({group.entries.length})</span>
                 </h3>
               )}
               {!isCollapsed && renderEntries(group.entries)}

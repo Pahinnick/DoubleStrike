@@ -14,7 +14,11 @@
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
+/* flex-shrink: 0 — the menu is a capped-height flex column, and these buttons clip their overflow
+   (min-height resolves to 0), so with more suggestions than fit every row used to squash itself
+   into the 16rem instead of the menu scrolling, slicing each name to an unreadable sliver. */
 .autocomplete-menu__item {
+  flex-shrink: 0;
   padding: 0.35em 0.6em;
   border: none;
   border-radius: 5px;

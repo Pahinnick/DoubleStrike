@@ -308,13 +308,10 @@
   border-color: var(--accent);
 }
 
+/* Stays dimmed on hover too: the zoomed hover preview already shows the card at full brightness,
+   and un-dimming here made "already in the deck" vanish exactly when you were looking at it. */
 .card-result-item.is-in-deck img {
   opacity: 0.55;
-}
-
-.card-result-item.is-in-deck:hover img,
-.card-result-item.is-in-deck:focus-visible img {
-  opacity: 1;
 }
 
 .card-result-item__in-deck {

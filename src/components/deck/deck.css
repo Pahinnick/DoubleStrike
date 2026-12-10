@@ -152,58 +152,174 @@
   flex: 1;
 }
 
-.deck-card-group + .deck-card-group,
-.deck-card-group__dropzone + .deck-card-group__dropzone {
-  margin-top: 0.75rem;
+/* Spacing lives on the group itself, not a sibling selector: non-droppable groups (Commanders)
+   render bare while the rest are wrapped in a dropzone div, so `group + group` never matched
+   across that boundary and the panels sat flush against each other. */
+.deck-card-group {
+  margin-bottom: 1.1rem;
 }
 
+/* A labelled group is its own tinted panel (see --group-tint) so categories read as separate
+   blocks rather than one long run of cards with headings sprinkled in. */
+.deck-card-group.has-header {
+  padding: 0.55rem 0.65rem 0.7rem;
+  border-radius: 10px;
+  background-color: var(--group-tint);
+  border: 1px solid var(--group-tint-border);
+}
+
+.deck-card-group.has-header.is-collapsed {
+  padding-bottom: 0.55rem;
+}
+
+/* The whole header strip is the collapse toggle (the <button> fills it edge to edge, pulled out
+   over the group panel's padding), so a click anywhere on it reacts — not just on the words.
+   Layout: chevron disc · label · a hairline rule that fades out across the width · count pill. */
 .deck-card-group__header {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
+  margin: -0.55rem -0.65rem 0.6rem;
   font-size: 0.95rem;
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-dim);
-  margin: 0 0 0.5rem 0;
+  letter-spacing: 0.05em;
+  color: var(--text);
 }
 
-.deck-card-group__toggle {
+.deck-card-group.is-collapsed .deck-card-group__header {
+  margin-bottom: -0.55rem;
+}
+
+/* Three classes so it outranks the global button rules, including Vaporwave's proximity glow,
+   which looks wrong on a full-width strip. */
+.deck-card-group .deck-card-group__header .deck-card-group__toggle {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  background: none;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
   border: none;
-  padding: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  box-shadow: none;
+  filter: none;
   font: inherit;
   color: inherit;
+  text-align: left;
   text-transform: inherit;
   letter-spacing: inherit;
   cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.deck-card-group__toggle:hover {
-  color: #fff;
+.deck-card-group.is-collapsed .deck-card-group__header .deck-card-group__toggle {
+  border-radius: 10px;
+}
+
+.deck-card-group .deck-card-group__header .deck-card-group__toggle:hover {
+  background-color: rgba(var(--accent-rgb), 0.09);
+}
+
+.deck-card-group .deck-card-group__header .deck-card-group__toggle:active {
+  background-color: rgba(var(--accent-rgb), 0.16);
 }
 
 .deck-card-group__chevron {
-  display: inline-block;
-  font-size: 0.7em;
+  flex-shrink: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--group-tint-border);
+  background-color: var(--group-tint);
+  font-size: 0.6rem;
+  color: var(--text-dim);
   transform: rotate(90deg);
-  transition: transform 0.15s;
+  transition: transform 0.2s, color 0.15s, border-color 0.15s;
 }
 
 .deck-card-group__chevron.is-collapsed {
   transform: rotate(0deg);
 }
 
+.deck-card-group__toggle:hover .deck-card-group__chevron {
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.6);
+}
+
+.deck-card-group__label {
+  flex-shrink: 0;
+}
+
+.deck-card-group__rule {
+  flex: 1;
+  min-width: 1rem;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.55), var(--group-tint-border) 45%, transparent);
+  transition: opacity 0.15s;
+  opacity: 0.8;
+}
+
+.deck-card-group__toggle:hover .deck-card-group__rule {
+  opacity: 1;
+}
+
 .deck-card-group__count {
-  font-size: 0.8rem;
-  font-weight: 400;
-  color: var(--text-dim);
-  text-transform: none;
+  flex-shrink: 0;
+  min-width: 1.9em;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: normal;
+  color: var(--text-dim);
+  background-color: var(--group-tint-border);
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.deck-card-group__toggle:hover .deck-card-group__count {
+  color: #fff;
+  background-color: var(--accent);
+}
+
+/* A category holding at least one problem card: the panel itself goes red — tinted wash, red
+   edge, red label and rule — plus a warning pill counting the offenders, so it stands out even
+   collapsed or scrolled half out of view. Matches the red used on the problem cards themselves. */
+.deck-card-group.has-header.has-issue {
+  border-color: rgba(255, 51, 65, 0.55);
+  background-color: rgba(255, 51, 65, 0.07);
+  box-shadow: 0 0 14px rgba(255, 51, 65, 0.18);
+}
+
+.deck-card-group.has-issue .deck-card-group__label {
+  color: #ff5a66;
+}
+
+.deck-card-group.has-issue .deck-card-group__chevron {
+  color: #ff5a66;
+  border-color: rgba(255, 51, 65, 0.5);
+}
+
+.deck-card-group.has-issue .deck-card-group__rule {
+  background: linear-gradient(90deg, rgba(255, 51, 65, 0.7), rgba(255, 51, 65, 0.2) 45%, transparent);
+}
+
+.deck-card-group.has-issue .deck-card-group__header .deck-card-group__toggle:hover {
+  background-color: rgba(255, 51, 65, 0.12);
+}
+
+.deck-card-group__issues {
+  flex-shrink: 0;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background-color: #e5303d;
+  box-shadow: 0 0 8px rgba(255, 51, 65, 0.5);
 }
 
 .deck-card-grid {
@@ -232,6 +348,8 @@
 
 .deck-card-grid-item {
   position: relative;
+  /* Lets the bottom bar tighten itself on the small card size (see the @container rule). */
+  container-type: inline-size;
   border-radius: 8px;
   overflow: hidden;
   aspect-ratio: 5 / 7;
@@ -242,8 +360,57 @@
   outline: 2px solid #d4af37;
 }
 
+/* Problem cards: a red wash over the card face — strongest along the edges and bottom, fading
+   toward the art — that flares brighter every couple of seconds, plus a solid outer ring. An
+   outline alone read too faintly against red-framed cards. The wash is a pseudo-element above the
+   image (which would otherwise paint over anything inset) but below the bottom bar (z-index 1),
+   and ignores the pointer so the tile still drags, hovers and clicks as normal. */
 .deck-card-grid-item.has-issue {
-  box-shadow: 0 0 0 2px #e5484d inset;
+  box-shadow: 0 0 0 3px #ff3341, 0 0 12px rgba(255, 51, 65, 0.65);
+}
+
+.deck-card-grid-item.is-commander.has-issue {
+  box-shadow: 0 0 0 5px #ff3341, 0 0 12px rgba(255, 51, 65, 0.65);
+}
+
+.deck-card-grid-item.has-issue::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(to top, rgba(255, 30, 45, 0.55) 0%, rgba(255, 30, 45, 0.18) 45%, rgba(255, 30, 45, 0) 75%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 60, 70, 0.9),
+    inset 0 0 26px 6px rgba(255, 30, 45, 0.6);
+  animation: issue-flash 2.4s ease-in-out infinite;
+}
+
+/* Mostly a steady glow, with a quick double flare once per cycle — noticeable in peripheral
+   vision without strobing. */
+@keyframes issue-flash {
+  0%,
+  60%,
+  100% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.6;
+  }
+  86% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-card-grid-item.has-issue::after {
+    animation: none;
+    opacity: 0.8;
+  }
 }
 
 .deck-card-grid-item__commander-badge {
@@ -253,22 +420,6 @@
   color: #d4af37;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   font-size: 0.9rem;
-}
-
-.deck-card-grid-item__price-salt {
-  position: absolute;
-  bottom: 0.25rem;
-  left: 0.25rem;
-  display: flex;
-  gap: 0.3rem;
-  font-size: 0.68rem;
-  color: #fff;
-}
-
-.deck-card-grid-item__price-salt span {
-  background-color: rgba(0, 0, 0, 0.65);
-  border-radius: 4px;
-  padding: 0.05rem 0.3rem;
 }
 
 .deck-card-grid-item img {
@@ -288,49 +439,197 @@
   text-align: center;
 }
 
-.deck-card-grid-item__overlay {
+/* ---- Bottom bar ------------------------------------------------------------------------------
+   A frosted pill floating just above the card's bottom edge. Two layers share one grid cell:
+   the stats (count / price / salt) at rest, the quantity stepper + menu on hover or focus. They
+   cross-slide vertically, so the swap reads as one control changing face rather than a popup. */
+.deck-card-grid-item__bar {
   position: absolute;
-  inset: auto 0 0 0;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
+  z-index: 1;
+  display: grid;
+  grid-template-areas: 'bar';
+  height: 24px;
+  border-radius: 999px;
+  overflow: hidden;
+  color: #fff;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, rgba(30, 26, 40, 0.62), rgba(10, 8, 16, 0.78));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px) saturate(1.4);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.deck-card-grid-item:hover .deck-card-grid-item__bar,
+.deck-card-grid-item:focus-within .deck-card-grid-item__bar {
+  border-color: rgba(var(--accent-rgb), 0.7);
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.5),
+    0 0 10px rgba(var(--accent-rgb), 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.deck-card-grid-item__stats,
+.deck-card-grid-item__controls {
+  grid-area: bar;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  padding: 0.3rem;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), transparent);
+  min-width: 0;
+  transition:
+    opacity 0.18s ease,
+    transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.deck-card-grid-item__stats {
+  gap: 0.35rem;
+  padding: 0 0.5rem 0 2px;
+  white-space: nowrap;
+}
+
+.deck-card-grid-item__controls {
+  gap: 3px;
+  padding: 0 2px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transform: translateY(100%);
+  pointer-events: none;
 }
 
-.deck-card-grid-item:hover .deck-card-grid-item__overlay,
-.deck-card-grid-item:focus-within .deck-card-grid-item__overlay {
+.deck-card-grid-item:hover .deck-card-grid-item__stats,
+.deck-card-grid-item:focus-within .deck-card-grid-item__stats {
+  opacity: 0;
+  transform: translateY(-100%);
+}
+
+.deck-card-grid-item:hover .deck-card-grid-item__controls,
+.deck-card-grid-item:focus-within .deck-card-grid-item__controls {
   opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 
-.deck-card-grid-item__overlay button {
-  width: 1.5rem;
-  height: 1.5rem;
-  padding: 0;
-  font-size: 0.9rem;
-  display: flex;
+.deck-card-grid-item__count {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 0.35rem;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 999px;
+  font-weight: 700;
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* More than one copy is the interesting case — lit in the theme accent so it pops out of a grid
+   of singletons. */
+.deck-card-grid-item__count.is-multiple {
+  background-color: var(--accent);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.6);
+}
+
+.deck-card-grid-item__price {
+  font-weight: 600;
+  color: #a6ecbd;
+}
+
+.deck-card-grid-item__salt {
+  margin-left: auto;
+  opacity: 0.8;
+}
+
+.deck-card-grid-item__salt.is-spicy {
+  opacity: 1;
+  color: #ffd27a;
+}
+
+.deck-card-grid-item__salt.is-salty {
+  opacity: 1;
+  font-weight: 700;
+  color: #ff8f80;
+}
+
+/* Three classes deep on purpose: it has to outrank the global button rules, including the
+   Vaporwave proximity glow (:root[data-theme] button), which would otherwise haze these. */
+.deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step {
   flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: #fff;
+  background-color: rgba(255, 255, 255, 0.13);
+  box-shadow: none;
+  filter: none;
+  transition:
+    background-color 0.12s,
+    transform 0.12s;
 }
 
-.deck-card-grid-item__qty {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  font-size: 0.8rem;
+.deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step:hover {
+  background-color: var(--accent);
+  transform: scale(1.1);
 }
 
-.deck-card-grid-item__menu-trigger {
-  font-size: 1.1rem;
+.deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step:active {
+  transform: scale(0.92);
+}
+
+.deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__menu-trigger {
+  margin-left: auto;
+  background-color: transparent;
   font-weight: 700;
 }
 
-.deck-card-grid-item__overlay span {
-  font-size: 0.9rem;
-  min-width: 1.1rem;
+.deck-card-grid-item__qty-value {
+  min-width: 1.3em;
   text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* Small card size: tighter type so count, price and salt still fit on one line. */
+@container (max-width: 125px) {
+  .deck-card-grid-item__bar {
+    left: 3px;
+    right: 3px;
+    bottom: 3px;
+    height: 20px;
+    font-size: 0.6rem;
+  }
+
+  .deck-card-grid-item__stats {
+    gap: 0.2rem;
+    padding-right: 0.35rem;
+  }
+
+  .deck-card-grid-item__count {
+    min-width: 15px;
+    height: 15px;
+    padding: 0 0.25rem;
+  }
+
+  .deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step {
+    width: 15px;
+    height: 15px;
+    font-size: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-card-grid-item__stats,
+  .deck-card-grid-item__controls {
+    transition: opacity 0.12s;
+    transform: none !important;
+  }
 }
