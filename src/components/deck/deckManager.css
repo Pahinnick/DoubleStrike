@@ -187,3 +187,69 @@
 .deck-manager-create input {
   flex: 1;
 }
+
+/* ---- New-deck format step ------------------------------------------------------------------- */
+.deck-format-step__sub {
+  margin: -0.4rem 0 0.9rem;
+  font-size: 0.82rem;
+  color: var(--text-dim);
+}
+
+.deck-format-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.deck-format-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: 0.6rem 0.7rem;
+  text-align: left;
+  border-radius: 9px;
+  background-color: var(--bg-panel-raised);
+  transition:
+    border-color 0.15s,
+    background-color 0.15s,
+    transform 0.12s;
+}
+
+.deck-format-tile:hover,
+.deck-format-tile:focus-visible {
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--bg-panel-raised));
+  transform: translateY(-1px);
+}
+
+.deck-format-tile:active {
+  transform: translateY(0);
+}
+
+/* Commander spans the full first row — it's the format most decks here are built for. */
+.deck-format-tile.is-featured {
+  grid-column: 1 / -1;
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--bg-panel-raised));
+}
+
+.deck-format-tile.is-none {
+  background-color: transparent;
+  border-style: dashed;
+}
+
+.deck-format-tile__name {
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.deck-format-tile.is-featured .deck-format-tile__name {
+  font-size: 1rem;
+}
+
+.deck-format-tile__blurb {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
