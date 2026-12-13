@@ -55,9 +55,10 @@ export function useCardSnapshots(ids: string[]): [Map<string, CardSnapshot>, () 
       const apply = async () => {
         if (cardCacheEnabled) await saveSnapshots(cards)
         if (cancelled) return
+        const fresh = cards.map(toSnapshot)
         setSnapshots((prev) => {
           const next = new Map(prev)
-          for (const card of cards) next.set(card.id, toSnapshot(card))
+          for (const snapshot of fresh) next.set(snapshot.id, snapshot)
           return next
         })
       }
@@ -146,9 +147,10 @@ export function useCardSnapshots(ids: string[]): [Map<string, CardSnapshot>, () 
     if (cards.length === 0) return
     rememberForSession(cards)
     if (cardCacheEnabled) await saveSnapshots(cards)
+    const fresh = cards.map(toSnapshot)
     setSnapshots((prev) => {
       const next = new Map(prev)
-      for (const card of cards) next.set(card.id, toSnapshot(card))
+      for (const snapshot of fresh) next.set(snapshot.id, snapshot)
       return next
     })
   }
