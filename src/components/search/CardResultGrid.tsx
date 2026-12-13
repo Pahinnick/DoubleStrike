@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import type { ScryfallCard } from '../../api/scryfallTypes'
 import type { MembershipCount } from '../../engine/deckMembership'
+import { useProfileSettings } from '../../hooks/useProfileSettings'
 import { CARD_SIZES, type CardSizeKey } from '../../utils/cardSize'
 import CardResultItem from './CardResultItem'
 
@@ -13,6 +14,8 @@ type Props = {
 }
 
 function CardResultGrid({ cards, onAdd, cardSize, membership }: Props) {
+  // Same setting as the deck grid: the editor's card tiles all match.
+  const { deckCardStyle } = useProfileSettings()
   if (cards.length === 0) return null
 
   return (
@@ -24,6 +27,7 @@ function CardResultGrid({ cards, onAdd, cardSize, membership }: Props) {
           onAdd={onAdd}
           cardSize={cardSize}
           inDeck={membership?.get(card.oracle_id)}
+          chip={deckCardStyle === 'chip'}
         />
       ))}
     </div>

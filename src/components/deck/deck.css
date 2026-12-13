@@ -633,3 +633,41 @@
     transform: none !important;
   }
 }
+
+/* Art chip tiles (Settings → deck grid and search style). The chip fills the tile; its name/type
+   strip sits just above the tile's own stats bar instead of under it. Text scales with the tile
+   (art-chip--fluid; the tile is a size container, see above). */
+.deck-card-grid-item.is-chip {
+  background: none;
+}
+
+.deck-card-grid-item.is-chip .art-chip {
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 8px;
+}
+
+.deck-card-grid-item.is-chip .art-chip__bar {
+  padding-bottom: 34px;
+}
+
+/* The chip's cost corner is top-left, where the mark dot usually sits: on chips the dot moves to
+   the top-right, and the commander star steps left of it. */
+.deck-card-grid-item.is-chip .card-mark-chip-wrap {
+  left: auto;
+  right: 4px;
+  top: 4px;
+}
+
+.deck-card-grid-item.is-chip .deck-card-grid-item__commander-badge {
+  right: 22px;
+}
+
+/* Average castable turn on a full card image, under its printed mana cost (top-right). */
+.deck-card-grid-item__turn {
+  position: absolute;
+  top: 11%;
+  right: 6%;
+  z-index: 2;
+  pointer-events: none;
+}

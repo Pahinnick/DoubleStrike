@@ -29,7 +29,7 @@ type SourceRequirement = { options: Color[]; count: number }
 
 /** Coloured and hybrid pips as source requirements. Twobrid ({2/G}) is left out on purpose — it
  *  can always be paid with generic mana, so it constrains the land total but no colour. */
-function sourceRequirements(pipReq: PipRequirement): SourceRequirement[] {
+export function sourceRequirements(pipReq: PipRequirement): SourceRequirement[] {
   const requirements: SourceRequirement[] = []
   for (const color of WUBRG) {
     const count = pipReq.colored[color] ?? 0

@@ -5,8 +5,11 @@ import { useCategoryRecommendationsContext } from '../shared/CategoryRecommendat
 import { useCommanderRecommendationsContext } from '../shared/CommanderRecommendationsContext'
 import { COMMANDERS_LABEL, groupByCategory, groupByType, TOKEN_CARDS_LABEL, type DeckCardEntry } from '../../engine/deckGrouping'
 import { computeDeckLegality } from '../../engine/legality'
+import { isLandCard } from '../../engine/cardTypes'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
+import { castabilityKey, useDeckCastability } from '../../hooks/useDeckCastability'
 import { useCommanderNames } from '../../hooks/useCommanderNames'
+import { useProfileSettings } from '../../hooks/useProfileSettings'
 import { useSaltScores } from '../../hooks/useSaltScores'
 import { useDeck } from '../../state/DeckContext'
 import { useJumpToCardContext } from '../../state/JumpToCardContext'
@@ -39,6 +42,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
   const { setOpenCategory } = useCategoryRecommendationsContext()
   const { setOpen: setCommanderRecommendationsOpen } = useCommanderRecommendationsContext()
   const commanderNames = useCommanderNames()
+  const { deckCardStyle } = useProfileSettings()
   const [activeBoard, setActiveBoard] = useState<Board>('mainboard')
   const [layout, setLayout] = useState<Layout>('grid')
   const [groupBy, setGroupBy] = useState<GroupBy>('category')
@@ -57,6 +61,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
 
   const uniqueIds = useMemo(() => [...new Set(deck.cards.map((c) => c.scryfallId))], [deck.cards])
   const [snapshots] = useCardSnapshots(uniqueIds)
+  const castability = useDeckCastability(deck, snapshots)
   const cardNames = useMemo(() => [...new Set([...snapshots.values()].map((s) => s.name))], [snapshots])
   const [saltScores] = useSaltScores(cardNames)
 
@@ -143,6 +148,8 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
               salt={snapshot ? saltScores.get(snapshot.name) : undefined}
               issueReasons={cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`) ?? []}
               cardSize={cardSize}
+              chip={deckCardStyle === 'chip'}
+              avgTurn={snapshot && !isLandCard(snapshot) ? castability.get(castabilityKey(snapshot))?.expectedTurn : undefined}
               canDesignateCommander={canDesignateCommander}
               otherBoard={otherBoard}
               onSetQuantity={(quantity) =>

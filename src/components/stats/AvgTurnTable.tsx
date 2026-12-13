@@ -3,6 +3,8 @@ import type { CastabilityResult } from '../../engine/castability'
 import { parseManaCost, pipShapeKey } from '../../engine/manaCost'
 import type { DeckCard } from '../../state/types'
 import type { CardSnapshot } from '../../storage/cardCache'
+import ManaCost from '../shared/ManaCost'
+import TurnPill from '../shared/TurnPill'
 
 type Entry = { deckCard: DeckCard; card: CardSnapshot }
 
@@ -53,23 +55,36 @@ function AvgTurnTable({ entries, castabilityIndex }: Props) {
     return <p className="search-status">Add nonland cards to see avg-turn-castable.</p>
   }
 
+  const header = (key: SortKey, label: string) => (
+    <th aria-sort={sortKey === key ? 'ascending' : undefined}>
+      <button type="button" className={sortKey === key ? 'is-sorted' : ''} onClick={() => setSortKey(key)}>
+        {label}
+        {sortKey === key && <span aria-hidden="true"> ▾</span>}
+      </button>
+    </th>
+  )
+
   return (
-    <table className="avg-turn-table">
+    <table className="stats-table avg-turn-table">
       <thead>
         <tr>
-          <th onClick={() => setSortKey('name')}>Card</th>
-          <th onClick={() => setSortKey('cmc')}>Cost</th>
-          <th onClick={() => setSortKey('avgTurn')}>Avg Turn</th>
+          {header('name', 'Card')}
+          {header('cmc', 'Cost')}
+          {header('avgTurn', 'Turn')}
         </tr>
       </thead>
       <tbody>
-        {sortedRows.map((row) => (
-          <tr key={row.id}>
-            <td>{row.name}</td>
-            <td>{row.manaCost || '—'}</td>
-            <td>{row.avgTurn === null ? '10+' : row.avgTurn.toFixed(1)}</td>
-          </tr>
-        ))}
+        {sortedRows.map((row) => {
+          return (
+            <tr key={row.id}>
+              <td className="avg-turn-table__name">{row.name}</td>
+              <td className="avg-turn-table__cost">{row.manaCost ? <ManaCost cost={row.manaCost} /> : '—'}</td>
+              <td className="avg-turn-table__turn">
+                <TurnPill avgTurn={row.avgTurn} />
+              </td>
+            </tr>
+          )
+        })}
       </tbody>
     </table>
   )

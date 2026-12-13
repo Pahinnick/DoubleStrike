@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { probCastableByTurn } from './castability'
-import { parseManaCost } from './manaCost'
 import {
   averageManaValue,
-  DEFAULT_LAND_DROP_CONFIDENCE,
+  checkLandCount,
   evaluateCoverage,
+  landDropOdds,
   recommendTotalLands,
   splitLandsByColorNeed,
 } from './manaRecommendation'
-import type { ManaBase } from './manaSources'
 
 describe('averageManaValue', () => {
   it('is 0 for an empty deck', () => {
@@ -22,43 +20,38 @@ describe('averageManaValue', () => {
 })
 
 describe('recommendTotalLands', () => {
-  it('recommends more lands for a higher average mana value', () => {
-    const low = recommendTotalLands(2, 100)
-    const high = recommendTotalLands(4, 100)
-    expect(high).toBeGreaterThan(low)
+  it("matches Karsten's worked Commander example: 3.0 average, 10 ramp pieces → 38", () => {
+    expect(recommendTotalLands(3, 100, 10)).toBe(38)
   })
 
-  it('the recommendation actually clears the default confidence threshold at that average mana value', () => {
-    const deckSize = 100
-    const avgCmc = 3
-    const lands = recommendTotalLands(avgCmc, deckSize)
-    const req = parseManaCost('{3}')
-    const manaBase: ManaBase = { totalLands: lands, lands: [{ quantity: lands, colors: [] }], exact: true }
-    expect(probCastableByTurn(req, manaBase, deckSize, avgCmc, true)).toBeGreaterThanOrEqual(DEFAULT_LAND_DROP_CONFIDENCE)
+  it('asks for more lands as the curve rises and fewer with more ramp', () => {
+    expect(recommendTotalLands(4, 100)).toBeGreaterThan(recommendTotalLands(2, 100))
+    expect(recommendTotalLands(3, 100, 12)).toBeLessThan(recommendTotalLands(3, 100))
   })
 
-  it('recommends fewer additional lands when the deck already runs ramp', () => {
-    const deckSize = 100
-    const withoutRamp = recommendTotalLands(3, deckSize)
-    const withRamp = recommendTotalLands(3, deckSize, [{ quantity: 8, colors: [] }])
-    expect(withRamp).toBeLessThan(withoutRamp)
+  it('scales the 60-card formula to smaller decks', () => {
+    expect(recommendTotalLands(3, 60)).toBe(25)
+    expect(recommendTotalLands(3, 40)).toBe(17)
+    expect(recommendTotalLands(3, 0)).toBe(0)
+  })
+})
+
+describe('landDropOdds', () => {
+  it('drops sharply with each extra turn of land drops', () => {
+    const t3 = landDropOdds(99, 38, 3)
+    const t4 = landDropOdds(99, 38, 4)
+    const t5 = landDropOdds(99, 38, 5)
+    expect(t3).toBeGreaterThan(t4)
+    expect(t4).toBeGreaterThan(t5)
+    // Checked against an independent script: 38 lands in 99 → about 85% / 67% / 48%.
+    expect(t3).toBeCloseTo(0.85, 2)
+    expect(t4).toBeCloseTo(0.67, 2)
+    expect(t5).toBeCloseTo(0.48, 2)
   })
 
-  it('recommends more lands for a higher chosen confidence, at the same average mana value', () => {
-    const deckSize = 100
-    const relaxed = recommendTotalLands(3, deckSize, [], 0.6)
-    const strict = recommendTotalLands(3, deckSize, [], 0.95)
-    expect(strict).toBeGreaterThan(relaxed)
-  })
-
-  it('the recommendation clears whatever confidence is explicitly requested, not just the default', () => {
-    const deckSize = 100
-    const avgCmc = 3
-    const confidence = 0.65
-    const lands = recommendTotalLands(avgCmc, deckSize, [], confidence)
-    const req = parseManaCost('{3}')
-    const manaBase: ManaBase = { totalLands: lands, lands: [{ quantity: lands, colors: [] }], exact: true }
-    expect(probCastableByTurn(req, manaBase, deckSize, avgCmc, true)).toBeGreaterThanOrEqual(confidence)
+  it('gives fewer lands worse odds, and no lands no chance', () => {
+    expect(landDropOdds(99, 30, 4)).toBeLessThan(landDropOdds(99, 38, 4))
+    expect(landDropOdds(99, 0, 3)).toBe(0)
   })
 })
 
@@ -113,5 +106,21 @@ describe('evaluateCoverage', () => {
 
   it('is high when wildly over the target', () => {
     expect(evaluateCoverage(40, 19)).toBe('high')
+  })
+})
+
+describe('checkLandCount', () => {
+  it('calls a real shortfall short, by how many', () => {
+    expect(checkLandCount(38, 43)).toEqual({ verdict: 'short', by: 5 })
+  })
+
+  it('is on track from one under to three over', () => {
+    expect(checkLandCount(42, 43)).toEqual({ verdict: 'on-track', by: 0 })
+    expect(checkLandCount(43, 43)).toEqual({ verdict: 'on-track', by: 0 })
+    expect(checkLandCount(46, 43)).toEqual({ verdict: 'on-track', by: 0 })
+  })
+
+  it('flags lands well past the target as extra', () => {
+    expect(checkLandCount(38, 31)).toEqual({ verdict: 'extra', by: 7 })
   })
 })

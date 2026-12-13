@@ -393,3 +393,28 @@
   font-size: 0.85rem;
   color: var(--text-dim);
 }
+
+/* Art chip results (Settings → deck grid and search style). The chip's mana cost takes the top
+   right and its name/type strip the bottom, so the price and in-deck badges stack top left. */
+.card-result-item.is-chip {
+  container-type: inline-size;
+}
+
+.card-result-item.is-chip .art-chip {
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 8px;
+}
+
+.card-result-item.is-chip .card-result-item__price {
+  top: 0.3rem;
+  bottom: auto;
+  left: auto;
+  right: 0.3rem;
+}
+
+.card-result-item.is-chip .card-result-item__in-deck {
+  top: 1.55rem;
+  left: auto;
+  right: 0.3rem;
+}

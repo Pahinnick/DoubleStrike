@@ -1,11 +1,14 @@
 import { useState, type MouseEvent } from 'react'
 import CardContextMenu, { type ContextMenuAction } from '../shared/CardContextMenu'
 import CardMarkChip from '../shared/CardMarkChip'
+import ArtChip from '../shared/ArtChip'
 import FoilShine from '../shared/FoilShine'
+import TurnPill from '../shared/TurnPill'
 import { useHoverPreview } from '../../hooks/useHoverPreview'
 import { useSimilarCardsTrigger } from '../../hooks/useSimilarCardsTrigger'
 import { getSnapshotImage, type CardSnapshot } from '../../storage/cardCache'
 import type { Board, DeckCard } from '../../state/types'
+import { chipInfo } from '../../utils/cardChip'
 import { getCardImageUrl, type CardSizeKey } from '../../utils/cardSize'
 import { setDragCardData } from '../../utils/dragCard'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
@@ -27,6 +30,11 @@ type Props = {
    *  identity, banned, etc.) — empty when the card has none. Drawn from engine/legality.ts. */
   issueReasons: string[]
   cardSize: CardSizeKey
+  /** Draw the card as an art chip (Settings → deck grid style) instead of the full card image. */
+  chip?: boolean
+  /** Average castable turn (the stats panel's Avg turn castable), shown under the mana cost.
+   *  undefined = none to show (a land, or not worked out yet); null = turn 10 or later. */
+  avgTurn?: number | null
   canDesignateCommander: boolean
   otherBoard: Board
   onSetQuantity: (quantity: number) => void
@@ -42,6 +50,8 @@ function DeckCardGridItem({
   salt,
   issueReasons,
   cardSize,
+  chip,
+  avgTurn,
   canDesignateCommander,
   otherBoard,
   onSetQuantity,
@@ -87,7 +97,7 @@ function DeckCardGridItem({
 
   return (
     <div
-      className={`deck-card-grid-item ${deckCard.isCommander ? 'is-commander' : ''} ${issueReasons.length > 0 ? 'has-issue' : ''}`}
+      className={`deck-card-grid-item ${deckCard.isCommander ? 'is-commander' : ''} ${issueReasons.length > 0 ? 'has-issue' : ''} ${chip && image ? 'is-chip' : ''}`}
       data-scryfall-id={deckCard.scryfallId}
       data-board={deckCard.board}
       title={issueReasons.length > 0 ? issueReasons.join('; ') : undefined}
@@ -100,12 +110,28 @@ function DeckCardGridItem({
       {...(snapshot && !menuAnchor ? hoverHandlers : {})}
       {...(snapshot && !menuAnchor ? { onMouseEnter: handleMouseEnter } : {})}
     >
-      {image ? (
+      {chip && image && snapshot ? (
+        <ArtChip
+          info={chipInfo(snapshot)}
+          name={name}
+          src={image.art_crop ?? getCardImageUrl(image, cardSize)}
+          fluid
+          belowCost={avgTurn !== undefined && <TurnPill avgTurn={avgTurn} onArt />}
+        >
+          {deckCard.foil && <FoilShine foil={deckCard.foil} point={foilPoint} />}
+        </ArtChip>
+      ) : image ? (
         <img src={getCardImageUrl(image, cardSize)} alt={name} />
       ) : (
         <div className="deck-card-grid-item__placeholder">{name}</div>
       )}
-      {image && deckCard.foil && <FoilShine foil={deckCard.foil} point={foilPoint} />}
+      {image && deckCard.foil && !chip && <FoilShine foil={deckCard.foil} point={foilPoint} />}
+      {/* On the full card, just under where the printed mana cost sits. */}
+      {image && !chip && avgTurn !== undefined && (
+        <span className="deck-card-grid-item__turn">
+          <TurnPill avgTurn={avgTurn} onArt />
+        </span>
+      )}
       {deckCard.isCommander && (
         <span className="deck-card-grid-item__commander-badge" title="Commander">
           ★

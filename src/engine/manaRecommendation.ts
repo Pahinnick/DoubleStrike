@@ -1,7 +1,4 @@
 import { WUBRG, type Color } from '../utils/colors'
-import { probCastableByTurn } from './castability'
-import type { PipRequirement } from './manaCost'
-import type { LandSource, ManaBase } from './manaSources'
 
 export type CardCostEntry = { name: string; manaCost: string; cmc: number; quantity: number }
 
@@ -14,50 +11,71 @@ export function averageManaValue(entries: Pick<CardCostEntry, 'cmc' | 'quantity'
 }
 
 /**
- * Default land-drop confidence for `recommendTotalLands` when the player hasn't set their own via
- * the Mana Base panel's slider. Deliberately lower than castability.ts's HIGH_CONFIDENCE_THRESHOLD
- * (0.9, "tournament-grade" consistency by Frank Karsten's source tables) — that stricter bar is
- * what made this tool's land recommendations read as "more than typical" to players used to a
- * looser, more casual manabase. 0.8 lands closer to what a casual/EDH manabase actually runs while
- * still being a deliberate, explainable choice rather than an arbitrary lower number.
+ * Recommended land count from Frank Karsten's published regression formulas, which come from
+ * simulating real games rather than from a single "lands by turn N" check.
+ *
+ * Commander (99+ cards): 31.42 + 3.13 × average mana value − 0.28 × cheap ramp/draw pieces, e.g.
+ * 3.0 average and 10 ramp pieces → 31.42 + 9.39 − 2.80 ≈ 38. Smaller decks use his 60-card formula,
+ * 19.59 + 1.90 × average mana value, scaled to the deck size (40 cards at 3.0 → 17, the usual
+ * Limited count); its ramp term is left out, since that one was only fitted for Commander.
+ *
+ * Replaces an earlier home-made model that solved for "at least N mana sources by turn N", with
+ * N the average mana value and every rock or dork counted as a land the moment it was drawn. That
+ * was far too lenient: it called 30 lands an 80% land-drop deck. See landDropOdds for the honest
+ * per-turn odds shown beside this number.
  */
-export const DEFAULT_LAND_DROP_CONFIDENCE = 0.8
+export function recommendTotalLands(avgNonlandCmc: number, deckSize: number, rampPieces = 0): number {
+  if (deckSize <= 0) return 0
+  const lands = deckSize >= 99 ? 31.42 + 3.13 * avgNonlandCmc - 0.28 * rampPieces : ((19.59 + 1.9 * avgNonlandCmc) * deckSize) / 60
+  return Math.max(0, Math.min(deckSize, Math.round(lands)))
+}
 
 /**
- * Minimum total *lands* (out of the deck's fixed size) for `confidence` probability of hitting
- * land drops through the deck's own average mana value. Reuses probCastableByTurn's colorless
- * branch — a generic-only requirement equal to the target turn — scanning upward for the first
- * land count that clears `confidence`.
- *
- * `confidence` is user-facing (the Mana Base panel's "Target land-drop rate" slider) precisely
- * because it's a preference, not a fact — how many lands is "enough" depends on how much
- * inconsistency a player is willing to accept in exchange for more spell slots. See
- * DEFAULT_LAND_DROP_CONFIDENCE for why 0.8 is the baseline rather than castability's stricter 0.9.
- *
- * `ramp` (mana rocks/dorks) is layered on top of every candidate land count as an already-present
- * bonus, so a deck that already runs ramp needs fewer additional lands to reach the same
- * confidence. Ramp sources are treated as available as soon as they're drawn, same as a land —
- * this overstates them slightly on the very earliest turns (a rock still costs mana to cast, and
- * a dork has summoning sickness), but matches how mana-base sizing is conventionally counted
- * (Frank Karsten's source tables count rocks/dorks alongside lands the same way) and avoids
- * modeling casting sequencing that nothing else in this engine attempts either.
+ * Odds of playing a land on every turn from 1 through `turns`: on the play (7 cards, first draw on
+ * turn 2), lands only — a rock or dork is extra mana, not a land drop — with one mulligan of an
+ * opening seven holding 0–1 or 6–7 lands (Commander's free mulligan, so the new hand is seven
+ * cards too). Exact, by tracking how many lands have been seen after each draw.
  */
-export function recommendTotalLands(
-  avgNonlandCmc: number,
-  deckSize: number,
-  ramp: LandSource[] = [],
-  confidence: number = DEFAULT_LAND_DROP_CONFIDENCE,
-): number {
-  const targetTurn = Math.max(1, Math.round(avgNonlandCmc))
-  const genericReq: PipRequirement = { generic: targetTurn, colored: {}, hybrid: [], phyrexian: [], twobrid: [] }
-  const rampTotal = ramp.reduce((sum, r) => sum + r.quantity, 0)
-  for (let lands = 0; lands <= deckSize; lands++) {
-    const allLands: LandSource[] = [...ramp]
-    if (lands > 0) allLands.push({ quantity: lands, colors: [] })
-    const manaBase: ManaBase = { totalLands: lands + rampTotal, lands: allLands, exact: true }
-    if (probCastableByTurn(genericReq, manaBase, deckSize, targetTurn, true) >= confidence) return lands
+export function landDropOdds(deckSize: number, lands: number, turns: number): number {
+  if (deckSize < 7 || lands <= 0) return 0
+  const opening = (k: number) => (choose(lands, k) * choose(deckSize - lands, 7 - k)) / choose(deckSize, 7)
+  const oddsFromHand = (landsInHand: number) => {
+    let dist = new Map<number, number>([[landsInHand, 1]])
+    let seen = 7
+    for (let turn = 1; turn <= turns; turn++) {
+      if (turn > 1) {
+        const next = new Map<number, number>()
+        const remaining = deckSize - seen
+        for (const [k, p] of dist) {
+          const landsLeft = lands - k
+          if (landsLeft > 0) next.set(k + 1, (next.get(k + 1) ?? 0) + (p * landsLeft) / remaining)
+          if (remaining - landsLeft > 0) next.set(k, (next.get(k) ?? 0) + (p * (remaining - landsLeft)) / remaining)
+        }
+        dist = next
+        seen++
+      }
+      for (const k of [...dist.keys()]) if (k < turn) dist.delete(k)
+    }
+    return [...dist.values()].reduce((sum, p) => sum + p, 0)
   }
-  return deckSize
+  let keep = 0
+  let mulligan = 0
+  let anyHand = 0
+  for (let k = 0; k <= 7; k++) {
+    const p = opening(k)
+    const odds = oddsFromHand(k)
+    anyHand += p * odds
+    if (k >= 2 && k <= 5) keep += p * odds
+    else mulligan += p
+  }
+  return keep + mulligan * anyHand
+}
+
+function choose(n: number, k: number): number {
+  if (k < 0 || k > n) return 0
+  let result = 1
+  for (let i = 1; i <= k; i++) result = (result * (n - k + i)) / i
+  return result
 }
 
 /**
@@ -118,4 +136,20 @@ export function evaluateCoverage(actual: number, suggested: number): CoverageVer
   if (ratio < LOW_RATIO) return 'low'
   if (ratio > HIGH_RATIO) return 'high'
   return 'good'
+}
+
+export type LandCountCheck = { verdict: 'short' | 'on-track' | 'extra'; by: number }
+
+/**
+ * The land total against the recommendation. Deliberately much stricter than evaluateCoverage:
+ * that one's loose bands exist because dual lands make per-color counts overlap, but a total has
+ * no overlap — 38 lands against a target of 43 is simply five short, and evaluateCoverage's 15%
+ * slack called it "on track". One under counts as on track (the target is the smallest count that
+ * clears the odds, so one under is just under it), and up to three over is a reasonable cushion.
+ */
+export function checkLandCount(actual: number, recommended: number): LandCountCheck {
+  const diff = actual - recommended
+  if (diff < -1) return { verdict: 'short', by: -diff }
+  if (diff > 3) return { verdict: 'extra', by: diff }
+  return { verdict: 'on-track', by: 0 }
 }

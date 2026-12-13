@@ -6,6 +6,8 @@ import { setSoundVolume as applySoundVolume } from '../utils/sound'
 import { isTheme, LEGACY_THEME_KEY, type Theme } from './useTheme'
 
 export type HoverPreviewMode = 'always' | 'alt'
+export type BoardCardStyle = 'card' | 'chip' | 'chip-wide'
+export type HandCardStyle = 'card' | 'chip'
 
 export type ResolvedSettings = {
   theme: Theme
@@ -14,6 +16,10 @@ export type ResolvedSettings = {
   goldfishStatsDefault: boolean
   handDrawSide: HandDrawSide
   cardCacheEnabled: boolean
+  boardCardStyle: BoardCardStyle
+  handCardStyle: HandCardStyle
+  deckCardStyle: HandCardStyle
+  autoSortHand: boolean
 }
 
 /** Resolves the active profile's settings (with defaults for anything unset), applies the theme
@@ -52,6 +58,10 @@ export function useProfileSettings() {
   const goldfishStatsDefault = stored?.goldfishStatsDefault ?? false
   const handDrawSide: HandDrawSide = stored?.handDrawSide === 'right' ? 'right' : 'left'
   const cardCacheEnabled = stored?.cardCacheEnabled ?? true
+  const handCardStyle: HandCardStyle = stored?.handCardStyle === 'chip' ? 'chip' : 'card'
+  const deckCardStyle: HandCardStyle = stored?.deckCardStyle === 'chip' ? 'chip' : 'card'
+  const autoSortHand = stored?.autoSortHand ?? false
+  const boardCardStyle: BoardCardStyle = stored?.boardCardStyle === 'chip' || stored?.boardCardStyle === 'chip-wide' ? stored.boardCardStyle : 'card'
 
   useEffect(() => {
     setCardCachePersistence(cardCacheEnabled)
@@ -71,11 +81,19 @@ export function useProfileSettings() {
     goldfishStatsDefault,
     handDrawSide,
     cardCacheEnabled,
+    boardCardStyle,
+    handCardStyle,
+    deckCardStyle,
+    autoSortHand,
     setTheme: (next: Theme) => updateSettings({ theme: next }),
     setHoverPreviewMode: (next: HoverPreviewMode) => updateSettings({ hoverPreviewMode: next }),
     setSoundVolume: (next: number) => updateSettings({ soundVolume: next }),
     setGoldfishStatsDefault: (next: boolean) => updateSettings({ goldfishStatsDefault: next }),
     setHandDrawSide: (next: HandDrawSide) => updateSettings({ handDrawSide: next }),
     setCardCacheEnabled: (next: boolean) => updateSettings({ cardCacheEnabled: next }),
+    setBoardCardStyle: (next: BoardCardStyle) => updateSettings({ boardCardStyle: next }),
+    setHandCardStyle: (next: HandCardStyle) => updateSettings({ handCardStyle: next }),
+    setDeckCardStyle: (next: HandCardStyle) => updateSettings({ deckCardStyle: next }),
+    setAutoSortHand: (next: boolean) => updateSettings({ autoSortHand: next }),
   }
 }

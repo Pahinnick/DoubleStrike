@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScryfallCard } from '../api/scryfallTypes'
-import { isFlippableSnapshot, toSnapshot, type CardSnapshot } from './cardCache'
+import { isFlippableSnapshot, isTokenLikePart, toSnapshot, type CardSnapshot } from './cardCache'
 
 function makeSnapshot(overrides: Partial<CardSnapshot>): CardSnapshot {
   return {
@@ -95,5 +95,23 @@ describe('toSnapshot', () => {
     const snapshot = toSnapshot(card)
     expect(snapshot.cmc).toBe(0)
     expect(snapshot.type_line).toBe('')
+  })
+})
+
+describe('isTokenLikePart', () => {
+  const part = (component: 'token' | 'meld_part' | 'meld_result' | 'combo_piece', type_line: string) =>
+    ({ object: 'related_card', id: 'x', component, name: 'X', type_line, uri: '' }) as Parameters<typeof isTokenLikePart>[0]
+
+  it('keeps tokens, meld results and emblems', () => {
+    expect(isTokenLikePart(part('token', 'Token Creature — Goblin'))).toBe(true)
+    expect(isTokenLikePart(part('meld_result', 'Legendary Creature — Angel'))).toBe(true)
+    // Scryfall lists emblems as combo pieces (e.g. Sephiroth, One-Winged Angel Emblem).
+    expect(isTokenLikePart(part('combo_piece', 'Emblem'))).toBe(true)
+    expect(isTokenLikePart(part('combo_piece', 'Emblem — Elspeth'))).toBe(true)
+  })
+
+  it('drops other real cards and the card itself', () => {
+    expect(isTokenLikePart(part('combo_piece', 'Legendary Creature — Human Avatar Soldier'))).toBe(false)
+    expect(isTokenLikePart(part('meld_part', 'Legendary Creature — Angel Horror'))).toBe(false)
   })
 })

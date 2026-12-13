@@ -368,3 +368,378 @@
   white-space: nowrap;
   max-width: 140px;
 }
+
+/* ---- Stats panel sections (restyle 2026-12-13; delete this block, and the stats-avg-turn
+   wrapper in DeckStatsPanel, to walk it back). Each section is its own tinted panel with the
+   same header treatment as the deck list's category panels: uppercase label, then a hairline
+   rule that fades out across the width. ---- */
+.stats-price-salt,
+.stats-section,
+.mana-base-controls,
+.ramp-sources,
+.stats-avg-turn {
+  margin-bottom: 0.75rem;
+  padding: 0.65rem 0.75rem 0.75rem;
+  border-radius: 10px;
+  background-color: var(--group-tint);
+  border: 1px solid var(--group-tint-border);
+}
+
+.stats-pane h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text);
+}
+
+.stats-pane h3::after {
+  content: '';
+  flex: 1;
+  min-width: 0.75rem;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.55), var(--group-tint-border) 45%, transparent);
+}
+
+.mana-base-controls__header {
+  gap: 0.6rem;
+  margin-bottom: 0.55rem;
+}
+
+.mana-base-controls__header h3 {
+  flex: 1;
+  margin: 0;
+}
+
+.ramp-sources__count {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-dim);
+}
+
+/* Price and salt: two headline tiles inside one panel, numbers large enough to read at a glance. */
+.stats-price-salt {
+  gap: 0.6rem;
+}
+
+.stats-price-salt__stat {
+  background-color: var(--bg-panel-raised);
+  border: 1px solid var(--group-tint-border);
+  padding: 0.55rem 0.7rem;
+}
+
+.stats-price-salt__value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+/* The refresh link tucks up under the price panel as a quiet text button instead of a dashed box. */
+.stats-price-salt__refresh {
+  width: auto;
+  margin: -0.4rem 0 0.75rem auto;
+  padding: 0.15rem 0.4rem;
+  border: none;
+  background: none;
+}
+
+.stats-price-salt__refresh:hover:not(:disabled) {
+  background-color: rgba(var(--accent-rgb), 0.1);
+}
+
+.stats-avg-turn .avg-turn-table {
+  margin: 0;
+}
+/* Mana curve: full-width columns, a count over each, the bar in a faint track so empty slots
+   still read as slots, and the mana value underneath. */
+.mana-curve {
+  display: flex;
+  gap: 6px;
+  height: 130px;
+}
+
+.mana-curve__col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.mana-curve__count {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.mana-curve__count.is-empty {
+  color: var(--text-dim);
+  opacity: 0.5;
+}
+
+.mana-curve__track {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 5px;
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.mana-curve__bar {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.mana-curve__label {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+/* Colors: the ring with its symbol total in the middle, and a legend beside it. */
+.color-breakdown {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.color-breakdown .color-pie-chart {
+  flex: none;
+  width: 96px;
+  max-width: none;
+}
+
+.color-breakdown__legend {
+  flex: 0 1 230px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.color-breakdown__legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.color-breakdown__name {
+  flex: 1;
+}
+
+.color-breakdown__count {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.color-breakdown__share {
+  min-width: 2.6em;
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mana base: one line for the land count and its verdict (with the explainer at its end), one
+   for the odds slider, then one row per color the deck uses. Counts are plain numbers unless
+   Manual is on. */
+.mana-base-controls__total {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+.mana-base-controls__total .hint-bubble {
+  margin-left: auto;
+}
+
+.mana-base-controls__total-label {
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.mana-base-controls__total-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.mana-base-controls__total input,
+.mana-base-controls__color input {
+  width: 3.6rem;
+  text-align: center;
+}
+
+.mana-base-controls__odds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.mana-base-controls__odds-turn {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background-color: var(--group-tint-border);
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.mana-base-controls__odds-label {
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.mana-base-controls__verdict {
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mana-base-controls__verdict.is-good {
+  color: #8fd39a;
+  background-color: rgba(63, 122, 69, 0.28);
+}
+
+.mana-base-controls__verdict.is-high {
+  color: #8cc4f0;
+  background-color: rgba(59, 130, 196, 0.25);
+}
+
+.mana-base-controls__verdict.is-low {
+  color: #f6b06b;
+  background-color: rgba(211, 84, 42, 0.25);
+}
+
+.mana-base-controls__colors {
+  margin: 0;
+  padding: 0.5rem 0 0;
+  list-style: none;
+  border-top: 1px solid var(--group-tint-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mana-base-controls__color {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+}
+
+.mana-base-controls__color-name {
+  flex: 1;
+}
+
+.mana-base-controls__color-count {
+  min-width: 2rem;
+  text-align: right;
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stats tables (Ramp and Avg turn castable): lighter rows, pips for costs, turn pills, headers as
+   small uppercase labels (sort buttons in the avg-turn table). */
+.stats-pane .stats-table {
+  font-size: 0.85rem;
+  table-layout: fixed;
+}
+
+.stats-pane .stats-table th {
+  padding: 0 0.35rem 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  cursor: default;
+  border-bottom: 1px solid var(--group-tint-border);
+}
+
+.stats-pane .stats-table th button {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.stats-pane .stats-table th button.is-sorted,
+.stats-pane .stats-table th button:hover {
+  color: var(--text);
+}
+
+.stats-pane .stats-table td {
+  padding: 0.3rem 0.35rem;
+  border-bottom: none;
+  max-width: none;
+}
+
+.stats-pane .stats-table tbody tr:nth-child(odd) {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+.stats-pane .stats-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.stats-pane .stats-table th {
+  text-align: left;
+}
+
+.stats-pane .stats-table th:last-child,
+.stats-pane .stats-table td:last-child {
+  width: 4.2rem;
+}
+
+.stats-table__name,
+.avg-turn-table td:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avg-turn-table th:nth-child(2) {
+  width: 32%;
+}
+
+.ramp-table th:nth-child(2),
+.ramp-table th:nth-child(3) {
+  width: 22%;
+}
+
+.ramp-table__qty {
+  color: var(--text-dim);
+}
+/* ---- end stats panel sections ---- */

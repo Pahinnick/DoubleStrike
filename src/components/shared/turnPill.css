@@ -1,0 +1,33 @@
+/* Turn pills (TurnPill.tsx): the stats panel's ramp and avg-turn tables, and the deck grid. */
+.turn-pill {
+  display: inline-block;
+  min-width: 3em;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-pill.is-fast {
+  color: #8fd39a;
+  background-color: rgba(63, 122, 69, 0.28);
+}
+
+.turn-pill.is-mid {
+  color: var(--text);
+  background-color: var(--group-tint-border, rgba(255, 255, 255, 0.14));
+}
+
+.turn-pill.is-slow {
+  color: #f6b06b;
+  background-color: rgba(211, 84, 42, 0.25);
+}
+
+/* Over card art: the same dark backing as the chips' cost corner, so the tint still reads. */
+.turn-pill-backing {
+  display: inline-flex;
+  border-radius: 999px;
+  background-color: rgba(8, 8, 10, 0.78);
+}

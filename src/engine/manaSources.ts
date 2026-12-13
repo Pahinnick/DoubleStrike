@@ -92,3 +92,18 @@ export function manaBaseFromOverride(totalLands: number, sourceCounts: Partial<R
   if (otherLands > 0) lands.push({ quantity: otherLands, colors: [] })
   return { totalLands, lands, exact: false }
 }
+
+/**
+ * Card-by-card lands for a manual override, which only gives per-color counts. Colors are stacked
+ * from the first land up (land i makes every color whose count is above i), so overlapping counts
+ * become dual lands — the reading that never asks for more lands than the total — and lands past
+ * every count are colorless.
+ */
+export function landsFromOverride(totalLands: number, sourceCounts: Partial<Record<Color, number>>): LandSource[] {
+  const lands: LandSource[] = []
+  for (let i = 0; i < totalLands; i++) {
+    const colors = (Object.entries(sourceCounts) as [Color, number | undefined][]).filter(([, count]) => (count ?? 0) > i).map(([color]) => color)
+    lands.push({ quantity: 1, colors })
+  }
+  return lands
+}

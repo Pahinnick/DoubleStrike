@@ -11,10 +11,12 @@ import {
   parseArchidektExport,
   type ParsedDeckCard,
 } from '../../engine/deckImport'
+import { getAutoCategory } from '../../engine/cardCategory'
 import { collectDeckTokens } from '../../engine/deckTokens'
 import { useDeck } from '../../state/DeckContext'
 import { useDeckList } from '../../state/DeckListContext'
 import { saveSnapshots, toSnapshot } from '../../storage/cardCache'
+import { loadOrBuildTagIndex } from '../../storage/tagIndex'
 import { getCardImageUrl } from '../../utils/cardSize'
 import { FORMATS, type Format } from '../../utils/scryfallQuery'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
@@ -154,13 +156,20 @@ function ImportDeckModal({ onClose }: Props) {
     }
     for (const name of categoryNames) dispatch({ type: 'ADD_CATEGORY', name })
 
+    // A card the source didn't categorize gets the same automatic category as a card added by
+    // hand (Lands, Ramp, Removal… from Scryfall's oracle tags, else its card type). The tag index
+    // is normally cached already; a cold download gets a few seconds before falling back to
+    // type-only categories, so an import never hangs on it.
+    const tagIndex = await Promise.race([
+      loadOrBuildTagIndex().catch(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 4000)),
+    ])
+
     for (const { card, board, quantity, category, isCommander } of merged) {
-      dispatch({ type: 'ADD_CARD', scryfallId: card.id, board })
+      // ADD_CARD also registers the category in the deck's list if it's new.
+      dispatch({ type: 'ADD_CARD', scryfallId: card.id, board, category: category || getAutoCategory(card, tagIndex) })
       if (quantity > 1) {
         dispatch({ type: 'SET_QUANTITY', scryfallId: card.id, board, quantity })
-      }
-      if (category) {
-        dispatch({ type: 'SET_CARD_CATEGORY', scryfallId: card.id, board, category })
       }
       if (isCommander) {
         dispatch({ type: 'SET_COMMANDER', scryfallId: card.id, board, isCommander: true })

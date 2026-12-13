@@ -20,6 +20,20 @@ type Props = {
   readOnly?: boolean
   /** The zone being shown, so its rows don't offer moving a card to where it already is. */
   zone?: GameZone
+  /** Dock beside the zone rail (see --zone-dock-right) instead of centering over a dimmed screen. */
+  docked?: boolean
+}
+
+/** Filter chips for the searchable view, in this order; only types present in the zone show. A
+ *  card matches every type on its front face's type line (an artifact creature is under both). */
+const TYPE_FILTERS = ['Creature', 'Land', 'Artifact', 'Enchantment', 'Instant', 'Sorcery', 'Planeswalker', 'Battle'] as const
+type TypeFilter = (typeof TYPE_FILTERS)[number]
+
+function hasType(entry: Entry, type: TypeFilter): boolean {
+  const snapshot = entry.snapshot
+  if (!snapshot) return false
+  const typeLine = snapshot.card_faces?.[0]?.type_line ?? snapshot.type_line
+  return typeLine.split('—')[0].includes(type)
 }
 
 function matchesQuery(entry: Entry, query: string): boolean {
@@ -48,27 +62,36 @@ function ZoneViewerRow({ entry, onMove, zone }: { entry: Entry; onMove?: Props['
 
   return (
     <li className="zone-viewer__row" {...(snapshot ? hoverHandlers : {})}>
-      {image ? <img src={image.small} alt="" /> : <span className="zone-viewer__img-placeholder" />}
-      <span className="zone-viewer__name">{name}</span>
-      {onMove &&
-        MOVE_TARGETS.filter((t) => t.zone !== zone).map((t) => (
-          <button key={t.zone} type="button" title={t.title} onClick={() => onMove(gameCard.instanceId, t.zone)}>
-            {t.label}
-          </button>
-        ))}
+      {/* Just the art: a whole card shrunk this small has unreadable text, and hovering the row
+          still shows the full card. */}
+      {image ? <img className="zone-viewer__art" src={image.art_crop ?? image.small} alt="" /> : <span className="zone-viewer__img-placeholder" />}
+      <span className="zone-viewer__body">
+        <span className="zone-viewer__name">{name}</span>
+        {onMove && (
+          <span className="zone-viewer__moves">
+            {MOVE_TARGETS.filter((t) => t.zone !== zone).map((t) => (
+              <button key={t.zone} type="button" title={t.title} onClick={() => onMove(gameCard.instanceId, t.zone)}>
+                {t.label}
+              </button>
+            ))}
+          </span>
+        )}
+      </span>
     </li>
   )
 }
 
-function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, readOnly, zone }: Props) {
+function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, readOnly, zone, docked }: Props) {
   useEscapeToClose(onClose)
   const [query, setQuery] = useState('')
-  const filtered = searchable ? entries.filter((entry) => matchesQuery(entry, query)) : entries
+  const [typeFilter, setTypeFilter] = useState<TypeFilter | null>(null)
+  const typeCounts = searchable ? TYPE_FILTERS.map((type) => ({ type, count: entries.filter((e) => hasType(e, type)).length })).filter((t) => t.count > 0) : []
+  const filtered = searchable ? entries.filter((entry) => matchesQuery(entry, query) && (!typeFilter || hasType(entry, typeFilter))) : entries
   const rowMove = readOnly ? undefined : onMove
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={label} onClick={onClose}>
-      <div className="modal-content zone-viewer" onClick={(event) => event.stopPropagation()}>
+    <div className={`modal-overlay ${docked ? 'modal-overlay--zone-dock' : ''}`} role="dialog" aria-modal="true" aria-label={label} onClick={onClose}>
+      <div className={`modal-content zone-viewer ${docked ? 'zone-viewer--docked' : ''}`} onClick={(event) => event.stopPropagation()}>
         <h2>
           {label} ({entries.length})
         </h2>
@@ -82,6 +105,24 @@ function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, re
             onChange={(event) => setQuery(event.target.value)}
             autoFocus
           />
+        )}
+        {searchable && typeCounts.length > 1 && (
+          <div className="zone-viewer__chips" role="group" aria-label="Filter by type">
+            <button type="button" className={typeFilter === null ? 'is-active' : ''} aria-pressed={typeFilter === null} onClick={() => setTypeFilter(null)}>
+              All {entries.length}
+            </button>
+            {typeCounts.map(({ type, count }) => (
+              <button
+                key={type}
+                type="button"
+                className={typeFilter === type ? 'is-active' : ''}
+                aria-pressed={typeFilter === type}
+                onClick={() => setTypeFilter(typeFilter === type ? null : type)}
+              >
+                {type} {count}
+              </button>
+            ))}
+          </div>
         )}
         {entries.length === 0 && <p className="search-status">Nothing here.</p>}
         {entries.length > 0 && filtered.length === 0 && <p className="search-status">No matches.</p>}

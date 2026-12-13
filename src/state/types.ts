@@ -41,10 +41,6 @@ export type Deck = {
   cards: DeckCard[]
   categories: string[]
   manaBaseOverride?: ManaBaseOverride
-  /** Target confidence (0-1) for the Mana Base panel's "Total lands" recommendation — the Mana
-   *  Base panel's slider. Undefined means the engine's own default (see
-   *  engine/manaRecommendation.ts's DEFAULT_LAND_DROP_CONFIDENCE), not "0% confidence". */
-  landDropConfidence?: number
   createdAt: string
   updatedAt: string
 }
@@ -73,6 +69,19 @@ export type ProfileSettings = {
    *  Alt+scroll's existing "resize the preview" gesture); 'always' (default) shows it on every
    *  plain hover, matching the app's original behavior. */
   hoverPreviewMode?: 'always' | 'alt'
+  /** How battlefield cards are drawn in Playtest: 'card' (default) shows the full card image;
+   *  'chip' a compact art-crop tile (color frame, name, type, power/toughness) in the card's own
+   *  portrait shape; 'chip-wide' the same tile in landscape. */
+  boardCardStyle?: 'card' | 'chip' | 'chip-wide'
+  /** How cards in your own Playtest hand are drawn: 'card' (default) or 'chip', the portrait art
+   *  chip. No landscape option — the hand fan is built around upright cards. */
+  handCardStyle?: 'card' | 'chip'
+  /** Playtest's Sort by Cost tab, as a toggle: while on, your hand stays sorted by mana value as
+   *  cards come and go. Off (default) leaves the hand in draw order. */
+  autoSortHand?: boolean
+  /** How cards in the deck editor's grid view and in search results are drawn: 'card' (default) or 'chip', the same
+   *  portrait art chip Playtest uses. The list view is unaffected. */
+  deckCardStyle?: 'card' | 'chip'
   /** Multiplier (0-1) on the base volume of Playtest's synthesized UI sound cues (draw, tap,
    *  shuffle, etc.) — 0 is fully muted. Independent of TableRadio's own volume slider. */
   soundVolume?: number

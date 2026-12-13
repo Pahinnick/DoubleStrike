@@ -39,6 +39,8 @@ type Props = {
   shuffleBottom?: boolean
   onConfirm: (placements: PeekPlacement[]) => void
   onClose: () => void
+  /** Dock beside the zone rail instead of centering over a dimmed screen. */
+  docked?: boolean
 }
 
 function PeekRow({
@@ -65,50 +67,54 @@ function PeekRow({
 
   return (
     <li className="zone-viewer__row" {...(snapshot ? hoverHandlers : {})}>
-      {image ? <img src={image.small} alt="" /> : <span className="zone-viewer__img-placeholder" />}
-      <span className="zone-viewer__name">{name}</span>
-      {options.length === 1 ? (
-        <span className="peek-row__forced">{DESTINATION_LABEL[options[0]]}</span>
-      ) : (
-        options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            className={option === destination ? 'is-selected' : ''}
-            onClick={() => onChangeDestination(option)}
-          >
-            {DESTINATION_LABEL[option]}
-          </button>
-        ))
-      )}
-      {showOrderControls && groupSize > 1 && (
-        <span className="peek-row__order" title={`${DESTINATION_LABEL[destination]} order: ${position} of ${groupSize}`}>
-          <span className="peek-row__order-position">{position}</span>
-          <span className="peek-row__order-buttons">
-            <button
-              type="button"
-              disabled={position === 1}
-              aria-label={`Move up in ${DESTINATION_LABEL[destination].toLowerCase()} order`}
-              onClick={() => onMove(-1)}
-            >
-              ▲
-            </button>
-            <button
-              type="button"
-              disabled={position === groupSize}
-              aria-label={`Move down in ${DESTINATION_LABEL[destination].toLowerCase()} order`}
-              onClick={() => onMove(1)}
-            >
-              ▼
-            </button>
-          </span>
+      {image ? <img className="zone-viewer__art" src={image.art_crop ?? image.small} alt="" /> : <span className="zone-viewer__img-placeholder" />}
+      <span className="zone-viewer__body">
+        <span className="zone-viewer__name">{name}</span>
+        <span className="zone-viewer__moves">
+          {options.length === 1 ? (
+            <span className="peek-row__forced">{DESTINATION_LABEL[options[0]]}</span>
+          ) : (
+            options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={option === destination ? 'is-selected' : ''}
+                onClick={() => onChangeDestination(option)}
+              >
+                {DESTINATION_LABEL[option]}
+              </button>
+            ))
+          )}
+          {showOrderControls && groupSize > 1 && (
+            <span className="peek-row__order" title={`${DESTINATION_LABEL[destination]} order: ${position} of ${groupSize}`}>
+              <span className="peek-row__order-position">{position}</span>
+              <span className="peek-row__order-buttons">
+                <button
+                  type="button"
+                  disabled={position === 1}
+                  aria-label={`Move up in ${DESTINATION_LABEL[destination].toLowerCase()} order`}
+                  onClick={() => onMove(-1)}
+                >
+                  ▲
+                </button>
+                <button
+                  type="button"
+                  disabled={position === groupSize}
+                  aria-label={`Move down in ${DESTINATION_LABEL[destination].toLowerCase()} order`}
+                  onClick={() => onMove(1)}
+                >
+                  ▼
+                </button>
+              </span>
+            </span>
+          )}
         </span>
-      )}
+      </span>
     </li>
   )
 }
 
-function LibraryPeekModal({ title, note, entries, shuffleBottom = false, onConfirm, onClose }: Props) {
+function LibraryPeekModal({ title, note, entries, shuffleBottom = false, onConfirm, onClose, docked }: Props) {
   useEscapeToClose(onClose)
   const [destinations, setDestinations] = useState<Map<string, PeekDestination>>(
     () => new Map(entries.map((entry) => [entry.gameCard.instanceId, entry.options[0]])),
@@ -154,8 +160,8 @@ function LibraryPeekModal({ title, note, entries, shuffleBottom = false, onConfi
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div className="modal-content zone-viewer" onClick={(event) => event.stopPropagation()}>
+    <div className={`modal-overlay ${docked ? 'modal-overlay--zone-dock' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
+      <div className={`modal-content zone-viewer ${docked ? 'zone-viewer--docked' : ''}`} onClick={(event) => event.stopPropagation()}>
         <h2>{title}</h2>
         {note && <p className="zone-viewer__note">{note}</p>}
         {entries.length === 0 && <p className="search-status">Nothing left in your library.</p>}

@@ -1,27 +1,26 @@
 import { COLOR_NAMES, WUBRG, type Color } from '../../utils/colors'
 import { sourceCountsByColor, type ManaBase } from '../../engine/manaSources'
-import { evaluateCoverage, type CoverageVerdict } from '../../engine/manaRecommendation'
+import { checkLandCount, evaluateCoverage, type CoverageVerdict } from '../../engine/manaRecommendation'
 import type { ManaBaseOverride } from '../../state/types'
+import HintBubble from '../shared/HintBubble'
+import { ManaPip } from '../shared/ManaCost'
 
 type Props = {
   autoManaBase: ManaBase
   override: ManaBaseOverride | undefined
   onChangeOverride: (override: ManaBaseOverride | undefined) => void
   recommendedTotalLands: number
+  /** Average mana value of the deck's spells, and its ramp count: the recommendation's inputs. */
+  averageManaValue: number
+  rampPieces: number
+  /** Odds of a land drop on every turn through each turn (see landDropOdds), for the actual lands. */
+  landDropTurns: { turn: number; odds: number }[]
   suggestedLandsByColor: Partial<Record<Color, number>>
-  landDropConfidence: number
-  onChangeLandDropConfidence: (confidence: number) => void
 }
 
 // Plain-language verdicts instead of a "Suggested: N" number next to the player's own count —
 // once dual lands are in the mix those two numbers are legitimately allowed to disagree (see
 // evaluateCoverage), and asking new players to reconcile them read as a bug in the tool.
-const TOTAL_LANDS_VERDICT_TEXT: Record<CoverageVerdict, string> = {
-  low: 'Add more lands',
-  good: 'On track',
-  high: 'On track',
-}
-
 const COLOR_VERDICT_TEXT: Record<CoverageVerdict, string> = {
   low: 'Needs more sources',
   good: 'Looks good',
@@ -33,9 +32,10 @@ function ManaBaseControls({
   override,
   onChangeOverride,
   recommendedTotalLands,
+  averageManaValue,
+  rampPieces,
+  landDropTurns,
   suggestedLandsByColor,
-  landDropConfidence,
-  onChangeLandDropConfidence,
 }: Props) {
   const isManual = override !== undefined
   const autoCounts = sourceCountsByColor(autoManaBase, WUBRG)
@@ -59,77 +59,97 @@ function ManaBaseControls({
     onChangeOverride({ ...currentBase(), totalLands: value })
   }
 
+  const landCheck = recommendedTotalLands > 0 ? checkLandCount(displayTotalLands, recommendedTotalLands) : undefined
+  // Only the colors this deck is about: one it asks for (a suggestion above zero) or already has
+  // sources for. Manual mode shows all five, since that's where you'd add a new color.
+  const shownColors = WUBRG.filter((color) => isManual || (suggestedLandsByColor[color] ?? 0) > 0 || (displayCounts[color] ?? 0) > 0)
+
   return (
     <div className="mana-base-controls">
       <div className="mana-base-controls__header">
-        <h3>Mana Base</h3>
+        <h3>Mana base</h3>
         <label className="mana-base-controls__manual-toggle">
           <input type="checkbox" checked={isManual} onChange={toggleManual} /> Manual
         </label>
       </div>
-      <div className="mana-base-controls__confidence">
-        <label className="mana-base-controls__confidence-label" htmlFor="land-drop-confidence">
-          <span>Target land-drop rate</span>
-          <span className="mana-base-controls__confidence-value">{Math.round(landDropConfidence * 100)}%</span>
-        </label>
-        <input
-          id="land-drop-confidence"
-          type="range"
-          min={50}
-          max={95}
-          step={1}
-          value={Math.round(landDropConfidence * 100)}
-          onChange={(event) => onChangeLandDropConfidence(Number(event.target.value) / 100)}
-        />
-        <p className="mana-base-controls__confidence-hint">
-          How often you want to have drawn enough lands to hit your land drops on curve, through your deck's average mana value.
-          This is what "Total lands" below is solved for — higher means a more consistent draw but recommends more lands, leaving
-          fewer slots for spells.
-        </p>
-      </div>
-      <label className="mana-base-controls__row">
-        <span>Total lands</span>
-        {recommendedTotalLands > 0 && (
-          <span
-            className={`mana-base-controls__hint mana-base-controls__hint--${evaluateCoverage(displayTotalLands, recommendedTotalLands)}`}
-            title={`${recommendedTotalLands} lands needed for a ${Math.round(landDropConfidence * 100)}% chance of hitting land drops through your deck's average mana value (see the slider above)`}
-          >
-            {TOTAL_LANDS_VERDICT_TEXT[evaluateCoverage(displayTotalLands, recommendedTotalLands)]}
+      {/* One line: the land count, whether it clears the odds set below, and the explainer. */}
+      <div className="mana-base-controls__total">
+        {isManual ? (
+          <input
+            type="number"
+            min={0}
+            aria-label="Total lands"
+            value={displayTotalLands}
+            onChange={(event) => updateTotalLands(Number(event.target.value))}
+          />
+        ) : (
+          <span className="mana-base-controls__total-value">{displayTotalLands}</span>
+        )}
+        <span className="mana-base-controls__total-label">lands</span>
+        {landCheck && (
+          <span className={`mana-base-controls__verdict is-${landCheck.verdict === 'short' ? 'low' : landCheck.verdict === 'extra' ? 'high' : 'good'}`}>
+            {landCheck.verdict === 'short'
+              ? `${landCheck.by} short`
+              : landCheck.verdict === 'extra'
+                ? `${landCheck.by} more than needed`
+                : 'On track'}
           </span>
         )}
-        <input
-          type="number"
-          min={0}
-          value={displayTotalLands}
-          disabled={!isManual}
-          onChange={(event) => updateTotalLands(Number(event.target.value))}
-        />
-      </label>
-      {WUBRG.map((color) => {
-        const suggested = suggestedLandsByColor[color]
-        const actual = displayCounts[color] ?? 0
-        const verdict = suggested !== undefined ? evaluateCoverage(actual, suggested) : undefined
-        return (
-          <label key={color} className="mana-base-controls__row">
-            <span>{COLOR_NAMES[color]}</span>
-            {verdict !== undefined && (
-              <span
-                className={`mana-base-controls__hint mana-base-controls__hint--${verdict}`}
-                title={`Aiming for ${suggested} sources able to produce ${COLOR_NAMES[color]}, based on its share of the mana symbols in your casting costs. You currently have ${actual}. Dual lands count toward every color they produce, so your color counts can add up to more than your total land count — that's expected, not a bug.`}
-              >
-                {COLOR_VERDICT_TEXT[verdict]}
-              </span>
-            )}
-            <input
-              type="number"
-              min={0}
-              value={displayCounts[color] ?? 0}
-              disabled={!isManual}
-              onChange={(event) => updateCount(color, Number(event.target.value))}
-            />
-          </label>
-        )
-      })}
+        <HintBubble label="How the land count is worked out">
+          <p>
+            <strong>Target: {recommendedTotalLands} lands.</strong> From Frank Karsten's formula, fitted to simulated games: it rises with your
+            spells' average cost ({averageManaValue.toFixed(1)}) and drops a little for each cheap ramp piece ({rampPieces}).
+          </p>
+          <p>
+            <strong>Odds below:</strong> how often you play a land on every turn through turn 3, 4 or 5 with the lands you run now. That's on
+            the play, counting lands only (rocks and dorks are extra mana, not land drops), with one mulligan of a 0–1 or 6–7 land hand.
+          </p>
+          <p>Even good decks miss a drop by turn 5 about half the time. Card draw and ramp cover that gap.</p>
+          <p>The color rows count every land that can make that color, so dual lands count twice. That's why they can add up to more than your land count.</p>
+        </HintBubble>
+      </div>
+      <div className="mana-base-controls__odds" aria-label="Odds of hitting every land drop">
+        <span>Every land drop through</span>
+        {landDropTurns.map(({ turn, odds }) => (
+          <span key={turn} className="mana-base-controls__odds-turn">
+            <span className="mana-base-controls__odds-label">T{turn}</span> {Math.round(odds * 100)}%
+          </span>
+        ))}
+      </div>
+      <ul className="mana-base-controls__colors">
+        {shownColors.map((color) => {
+          const suggested = suggestedLandsByColor[color]
+          const actual = displayCounts[color] ?? 0
+          const verdict = suggested !== undefined && suggested > 0 ? evaluateCoverage(actual, suggested) : undefined
+          return (
+            <li key={color} className="mana-base-controls__color">
+              <ManaPip symbol={color} />
+              <span className="mana-base-controls__color-name">{COLOR_NAMES[color]}</span>
+              {verdict !== undefined && (
+                <span
+                  className={`mana-base-controls__verdict is-${verdict}`}
+                  title={`Aiming for ${suggested} sources able to produce ${COLOR_NAMES[color]}, based on its share of the mana symbols in your casting costs. You currently have ${actual}. Dual lands count toward every color they produce, so your color counts can add up to more than your total land count — that's expected, not a bug.`}
+                >
+                  {COLOR_VERDICT_TEXT[verdict]}
+                </span>
+              )}
+              {isManual ? (
+                <input
+                  type="number"
+                  min={0}
+                  aria-label={`${COLOR_NAMES[color]} sources`}
+                  value={actual}
+                  onChange={(event) => updateCount(color, Number(event.target.value))}
+                />
+              ) : (
+                <span className="mana-base-controls__color-count" title={`${actual} lands that make ${COLOR_NAMES[color]}`}>
+                  {actual}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

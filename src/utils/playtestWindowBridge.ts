@@ -13,8 +13,47 @@ const SWITCH_TO_INLINE_MESSAGE = 'mtgdb:playtest:switchToInline'
 // editor. Read once: the query string never changes for the life of this window.
 export const isPlaytestWindow = new URLSearchParams(window.location.search).get('mode') === 'playtest'
 
+// "Exit Playtest" in the dedicated window leaves it open on a wallpaper (see PlaytestIdle) rather
+// than closing it. Kept in localStorage, which both windows share, so an app relaunch that brings
+// the window back brings it back on the wallpaper too.
+const IDLE_KEY = 'mtgdb:playtestWindowIdle'
+const RESUME_CHANNEL = 'doublestrike:playtest-resume'
+
+export function isPlaytestWindowIdle(): boolean {
+  return localStorage.getItem(IDLE_KEY) === 'true'
+}
+
+export function markPlaytestWindowIdle(): void {
+  localStorage.setItem(IDLE_KEY, 'true')
+}
+
+/** Leaves the wallpaper for a game. A reload rather than a state flip: the deck may have been
+ *  edited or switched in the main window meanwhile, and a fresh mount picks up the right one the
+ *  same way opening a new window does. */
+export function resumeIdlePlaytestWindow(): void {
+  localStorage.removeItem(IDLE_KEY)
+  window.location.reload()
+}
+
+/** Runs `callback` when the main window asks for Playtest. Only for use while showing the
+ *  wallpaper: a game in progress just gets its window focused. Returns the unsubscribe function. */
+export function onPlaytestResumeRequested(callback: () => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => undefined
+  const channel = new BroadcastChannel(RESUME_CHANNEL)
+  channel.onmessage = () => callback()
+  return () => channel.close()
+}
+
 export function openDedicatedPlaytestWindow() {
+  localStorage.removeItem(IDLE_KEY)
   if (window.electronPlaytest) {
+    // Opening only focuses a window that already exists, so one on its wallpaper is told as well.
+    // (The browser fallback below re-navigates the window, which does the same job.)
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(RESUME_CHANNEL)
+      channel.postMessage('resume')
+      channel.close()
+    }
     void window.electronPlaytest.open()
     return
   }
