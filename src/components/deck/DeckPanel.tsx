@@ -20,6 +20,7 @@ import DeckCardGridItem from './DeckCardGridItem'
 import DeckCardGroupDropZone from './DeckCardGroupDropZone'
 import DeckCardRow from './DeckCardRow'
 import './deck.css'
+import Chevron from '../shared/Chevron'
 
 const BOARD_LABELS: Record<Board, string> = {
   mainboard: 'Mainboard',
@@ -324,9 +325,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
                           : undefined
                     }
                   >
-                    <span className={`deck-card-group__chevron ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">
-                      ▸
-                    </span>
+                    <Chevron className="deck-card-group__chevron" />
                     <span className="deck-card-group__label">{group.label}</span>
                     <span className="deck-card-group__rule" aria-hidden="true" />
                     {issueCount > 0 && (

@@ -174,7 +174,7 @@
 
 /* The whole header strip is the collapse toggle (the <button> fills it edge to edge, pulled out
    over the group panel's padding), so a click anywhere on it reacts — not just on the words.
-   Layout: chevron disc · label · a hairline rule that fades out across the width · count pill. */
+   Layout: chevron · label · a hairline rule that fades out across the width · count pill. */
 .deck-card-group__header {
   margin: -0.55rem -0.65rem 0.6rem;
   font-size: 0.95rem;
@@ -222,28 +222,22 @@
   background-color: rgba(var(--accent-rgb), 0.16);
 }
 
+/* Same arrow as the Stats panel's sections (shared/Chevron.tsx): right when folded, down when open. */
 .deck-card-group__chevron {
   flex-shrink: 0;
   width: 1.15rem;
   height: 1.15rem;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid var(--group-tint-border);
-  background-color: var(--group-tint);
-  font-size: 0.6rem;
-  color: var(--text-dim);
+  color: var(--text);
   transform: rotate(90deg);
-  transition: transform 0.2s, color 0.15s, border-color 0.15s;
+  transition: transform 0.15s, color 0.15s;
 }
 
-.deck-card-group__chevron.is-collapsed {
+.deck-card-group.is-collapsed .deck-card-group__chevron {
   transform: rotate(0deg);
 }
 
 .deck-card-group__toggle:hover .deck-card-group__chevron {
   color: var(--accent);
-  border-color: rgba(var(--accent-rgb), 0.6);
 }
 
 .deck-card-group__label {
@@ -298,7 +292,6 @@
 
 .deck-card-group.has-issue .deck-card-group__chevron {
   color: #ff5a66;
-  border-color: rgba(255, 51, 65, 0.5);
 }
 
 .deck-card-group.has-issue .deck-card-group__rule {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { isLandCard } from '../../engine/cardTypes'
 import { isRampSource, useDeckCastability } from '../../hooks/useDeckCastability'
 import { computeColorPipTotals, computeManaCurve } from '../../engine/deckStats'
@@ -15,6 +15,7 @@ import type { Color } from '../../utils/colors'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
 import AvgTurnTable from './AvgTurnTable'
 import BracketSummary from './BracketSummary'
+import { CollapsibleHeading, useSectionCollapsed } from './collapsibleSection'
 import ColorPieChart from './ColorPieChart'
 import LegalityBanner from './LegalityBanner'
 import ManaBaseControls from './ManaBaseControls'
@@ -26,6 +27,31 @@ type Props = {
   expanded: boolean
   onExpand: () => void
   onCollapse: () => void
+}
+
+/** One foldable box in the panel: a heading that hides or shows what's under it. */
+function StatsSection({
+  id,
+  title,
+  className = 'stats-section',
+  tutorialId,
+  children,
+}: {
+  id: string
+  title: string
+  className?: string
+  tutorialId?: string
+  children: ReactNode
+}) {
+  const [collapsed, toggle] = useSectionCollapsed(id)
+  return (
+    <div className={`${className}${collapsed ? ' is-collapsed' : ''}`} data-tutorial-id={tutorialId}>
+      <CollapsibleHeading collapsed={collapsed} onToggle={toggle}>
+        {title}
+      </CollapsibleHeading>
+      {!collapsed && children}
+    </div>
+  )
 }
 
 function isLand(snapshot: CardSnapshot): boolean {
@@ -219,14 +245,12 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
             {refreshing ? 'Refreshing…' : '↻ Refresh card data'}
           </button>
           {bracket && <BracketSummary state={bracket} />}
-          <div className="stats-section" data-tutorial-id="stats-charts">
-            <h3>Mana curve</h3>
+          <StatsSection id="curve" title="Mana curve" tutorialId="stats-charts">
             <ManaCurveChart buckets={curveBuckets} />
-          </div>
-          <div className="stats-section">
-            <h3>Colors</h3>
+          </StatsSection>
+          <StatsSection id="colors" title="Colors">
             <ColorPieChart totals={colorPipTotals} />
-          </div>
+          </StatsSection>
           <ManaBaseControls
             autoManaBase={autoManaBase}
             override={deck.manaBaseOverride}
@@ -238,10 +262,9 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
             suggestedLandsByColor={suggestedLandsByColor}
           />
           <RampSources entries={rampEntries} castabilityIndex={castabilityIndex} />
-          <div className="stats-avg-turn">
-            <h3>Avg turn castable</h3>
+          <StatsSection id="avg-turn" title="Avg turn castable" className="stats-avg-turn">
             <AvgTurnTable entries={nonlandEntries} castabilityIndex={castabilityIndex} />
-          </div>
+          </StatsSection>
         </>
       )}
     </section>

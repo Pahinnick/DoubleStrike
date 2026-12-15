@@ -828,3 +828,63 @@
   padding-left: 1.1rem;
   font-size: 0.8rem;
 }
+
+/* Foldable section headings (collapsibleSection.tsx). The heading keeps the panel's look; the whole
+   title is the button, with a chevron that turns when the section is open. */
+.stats-collapsible__toggle,
+.stats-bracket__details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stats-collapsible__toggle:hover,
+.stats-bracket__details-toggle:hover {
+  color: var(--accent);
+}
+
+.stats-collapsible__chevron {
+  flex-shrink: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+  transition: transform 0.15s;
+}
+
+.stats-bracket__details-toggle .stats-collapsible__chevron {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+[aria-expanded='true'] > .stats-collapsible__chevron {
+  transform: rotate(90deg);
+}
+
+.stats-collapsible__summary {
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--bracket-color, var(--text-dim));
+}
+
+/* A folded section is just its heading: no gap under it. */
+.is-collapsed > h3,
+.is-collapsed > .mana-base-controls__header,
+.is-collapsed > .mana-base-controls__header > h3 {
+  margin-bottom: 0;
+}
+
+.stats-bracket__details-toggle {
+  align-self: flex-start;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}

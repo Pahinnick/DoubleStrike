@@ -6,6 +6,8 @@ import {
   type BracketNumber,
 } from '../../engine/deckBracket'
 import { GAME_CHANGERS_AS_OF } from '../../engine/gameChangers'
+import Chevron from '../shared/Chevron'
+import { CollapsibleHeading, useSectionCollapsed } from './collapsibleSection'
 import type { DeckBracketState } from '../../hooks/useDeckBrackets'
 
 type Props = {
@@ -37,51 +39,86 @@ function CardList({ title, names }: { title: string; names: string[] }) {
   )
 }
 
-/** The Stats panel's Commander bracket box (see hooks/useDeckBrackets.ts, engine/deckBracket.ts). */
+/** The Stats panel's Commander bracket box (see hooks/useDeckBrackets.ts, engine/deckBracket.ts).
+ *  Optional information, so the whole box starts folded (the heading still shows the verdict); the
+ *  reasoning under the verdict is a second fold, also closed until the player asks for it. */
 function BracketSummary({ state }: Props) {
-  if (state.status !== 'ready') {
+  const [collapsed, toggleCollapsed] = useSectionCollapsed('bracket')
+  const [detailsCollapsed, toggleDetails] = useSectionCollapsed('bracket-details')
+  const ready = state.status === 'ready'
+  const bracket = ready ? state.estimate.bracket : undefined
+
+  const heading = (
+    <CollapsibleHeading
+      collapsed={collapsed}
+      onToggle={toggleCollapsed}
+      summary={bracket ? `${bracket} · ${BRACKET_NAMES[bracket]}` : undefined}
+    >
+      Bracket
+    </CollapsibleHeading>
+  )
+
+  if (!ready) {
     return (
-      <div className="stats-bracket">
-        <h3>Bracket</h3>
-        <p className="stats-bracket__note">
-          {state.status === 'loading'
-            ? 'Checking this deck with Commander Spellbook…'
-            : "Couldn't reach Commander Spellbook. It'll try again after your next change."}
-        </p>
+      <div className={`stats-bracket${collapsed ? ' is-collapsed' : ''}`}>
+        {heading}
+        {!collapsed && (
+          <p className="stats-bracket__note">
+            {state.status === 'loading'
+              ? 'Checking this deck with Commander Spellbook…'
+              : "Couldn't reach Commander Spellbook. It'll try again after your next change."}
+          </p>
+        )}
       </div>
     )
   }
 
   const { estimate, facts } = state
-  const bracket = estimate.bracket
   return (
-    <div className={`stats-bracket stats-bracket--b${bracket}`}>
-      <h3>Bracket</h3>
-      <div className="stats-bracket__verdict">
-        <span className="stats-bracket__number">{bracket}</span>
-        <span className="stats-bracket__name">
-          {BRACKET_NAMES[bracket]}
-          <span className="stats-bracket__blurb">{BRACKET_BLURBS[bracket]}</span>
-        </span>
-      </div>
-      <p className="stats-bracket__reasons">{estimate.reasons.join(' · ')}</p>
-      <CardList
-        title={`Game Changers, ${MAX_BRACKET_3_GAME_CHANGERS} max in bracket 3, ${MAX_BRACKET_4_GAME_CHANGERS} in bracket 4`}
-        names={facts.gameChangers}
-      />
-      <CardList
-        title={`Fast mana Game Changers, none in bracket 3, ${MAX_BRACKET_4_FAST_MANA} max in bracket 4`}
-        names={facts.fastManaGameChangers ?? []}
-      />
-      <CardList title="Two-card combos" names={facts.twoCardCombos.map((c) => c.join(' + '))} />
-      <CardList title="Mass land denial" names={facts.massLandDenial} />
-      <CardList title="Extra turns" names={facts.extraTurns} />
-      <CardList title="Extra turn combos" names={facts.extraTurnCombos.map((c) => c.join(' + '))} />
-      <p className="stats-bracket__note">
-        {bracket === 2 && 'Bracket 1 is for decks built to be weaker on purpose; the cards alone can’t tell. '}
-        The lowest bracket this list is allowed in, using the official Game Changers list ({GAME_CHANGERS_AS_OF}) and
-        Commander Spellbook’s combo data.
-      </p>
+    <div className={`stats-bracket stats-bracket--b${estimate.bracket}${collapsed ? ' is-collapsed' : ''}`}>
+      {heading}
+      {!collapsed && (
+        <>
+          <div className="stats-bracket__verdict">
+            <span className="stats-bracket__number">{estimate.bracket}</span>
+            <span className="stats-bracket__name">
+              {BRACKET_NAMES[estimate.bracket]}
+              <span className="stats-bracket__blurb">{BRACKET_BLURBS[estimate.bracket]}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="stats-bracket__details-toggle"
+            aria-expanded={!detailsCollapsed}
+            onClick={toggleDetails}
+          >
+            <Chevron className="stats-collapsible__chevron" />
+            {detailsCollapsed ? 'Why this bracket' : 'Hide details'}
+          </button>
+          {!detailsCollapsed && (
+            <>
+              <p className="stats-bracket__reasons">{estimate.reasons.join(' · ')}</p>
+              <CardList
+                title={`Game Changers, ${MAX_BRACKET_3_GAME_CHANGERS} max in bracket 3, ${MAX_BRACKET_4_GAME_CHANGERS} in bracket 4`}
+                names={facts.gameChangers}
+              />
+              <CardList
+                title={`Fast mana Game Changers, none in bracket 3, ${MAX_BRACKET_4_FAST_MANA} max in bracket 4`}
+                names={facts.fastManaGameChangers ?? []}
+              />
+              <CardList title="Two-card combos" names={facts.twoCardCombos.map((c) => c.join(' + '))} />
+              <CardList title="Mass land denial" names={facts.massLandDenial} />
+              <CardList title="Extra turns" names={facts.extraTurns} />
+              <CardList title="Extra turn combos" names={facts.extraTurnCombos.map((c) => c.join(' + '))} />
+              <p className="stats-bracket__note">
+                {estimate.bracket === 2 && 'Bracket 1 is for decks built to be weaker on purpose; the cards alone can’t tell. '}
+                The lowest bracket this list is allowed in, using the official Game Changers list ({GAME_CHANGERS_AS_OF}) and
+                Commander Spellbook’s combo data.
+              </p>
+            </>
+          )}
+        </>
+      )}
     </div>
   )
 }
