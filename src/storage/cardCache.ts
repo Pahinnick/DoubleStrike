@@ -38,10 +38,10 @@ export type CardSnapshot = {
   card_faces?: CardFace[]
   /** Optional so existing pre-this-field cached snapshots (and hand-built test fixtures) still satisfy the type. */
   layout?: string
-  /** The `component: 'token'` OR `'meld_result'` subset of Scryfall's `all_parts` — every card this
+  /** The token-like subset of Scryfall's `all_parts` (see isTokenLikePart) — every card this
    *  card can turn into without being its own separate deck slot: a real token (component: 'token'),
    *  or what it melds into (e.g. Bruna/Gisela → Brisela, Voice of Nightmares — you never own a
-   *  literal copy of the meld result, same as a token). Plain combo pieces (e.g. a checklist card)
+   *  literal copy of the meld result, same as a token), or an emblem it gives you. Plain combo pieces (e.g. a checklist card)
    *  are still excluded — those genuinely are just other real cards, not a "this doesn't take a deck
    *  slot" reference. Optional/omitted when the card makes none; also absent on snapshots cached
    *  before this field existed, until they're refreshed (like `layout`). */
@@ -49,9 +49,23 @@ export type CardSnapshot = {
   /** Which version of the related_tokens rules this snapshot was saved under (RELATED_PARTS_VERSION);
    *  absent means 1, from before helper cards were kept. */
   relatedPartsVersion?: number
+  /** Optional: absent on snapshots cached before it existed, until they're refreshed. */
+  artist?: string
+  /** Printed power/toughness (strings, e.g. '*'). Front face's for a double-faced card — the back
+   *  face's live on card_faces[1]. Absent on non-creatures, and on snapshots cached before these
+   *  fields existed until they're refreshed. */
+  power?: string
+  toughness?: string
   legalities: Record<string, LegalityStatus>
   prices?: CardPrices
   cachedAt: string
+}
+
+/** Whether an `all_parts` entry is something the card makes rather than another real card: a token,
+ *  a meld result, or a game helper card (emblems, dungeons, the Ring, the Monarch… see
+ *  isGameHelperPart, which picks those out of Scryfall's `combo_piece` entries). */
+export function isTokenLikePart(part: RelatedCard): boolean {
+  return part.component === 'token' || part.component === 'meld_result' || isGameHelperPart(part)
 }
 
 export function toSnapshot(card: ScryfallCard): CardSnapshot {
@@ -72,10 +86,11 @@ export function toSnapshot(card: ScryfallCard): CardSnapshot {
     image_uris: card.image_uris,
     card_faces: card.card_faces,
     layout: card.layout,
-    related_tokens: card.all_parts?.filter(
-      (part) => part.component === 'token' || part.component === 'meld_result' || isGameHelperPart(part),
-    ),
+    related_tokens: card.all_parts?.filter(isTokenLikePart),
     relatedPartsVersion: RELATED_PARTS_VERSION,
+    artist: card.artist ?? card.card_faces?.[0]?.artist,
+    power: card.power ?? card.card_faces?.[0]?.power,
+    toughness: card.toughness ?? card.card_faces?.[0]?.toughness,
     legalities: card.legalities,
     prices: card.prices,
     cachedAt: new Date().toISOString(),

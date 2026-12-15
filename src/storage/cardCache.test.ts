@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ScryfallCard } from '../api/scryfallTypes'
 import type { RelatedCard } from '../api/scryfallTypes'
-import { isFlippableSnapshot, isGameHelperPart, isSnapshotStale, toSnapshot, type CardSnapshot } from './cardCache'
+import { isFlippableSnapshot, isGameHelperPart, isSnapshotStale, isTokenLikePart, toSnapshot, type CardSnapshot } from './cardCache'
 
 function part(name: string, component: RelatedCard['component'], type_line: string): RelatedCard {
   return { object: 'related_card', id: name, component, name, type_line, uri: `https://api.scryfall.com/cards/${name}` }
@@ -134,5 +134,24 @@ describe('isSnapshotStale', () => {
   it('refreshes a snapshot saved before helper cards were kept, however new', () => {
     expect(isSnapshotStale(makeSnapshot({}))).toBe(true)
     expect(isSnapshotStale(makeSnapshot({ relatedPartsVersion: 2 }))).toBe(false)
+  })
+})
+
+describe('isTokenLikePart', () => {
+  const part = (component: 'token' | 'meld_part' | 'meld_result' | 'combo_piece', type_line: string) =>
+    ({ object: 'related_card', id: 'x', component, name: 'X', type_line, uri: '' }) as Parameters<typeof isTokenLikePart>[0]
+
+  it('keeps tokens, meld results, emblems and other helper cards', () => {
+    expect(isTokenLikePart(part('token', 'Token Creature — Goblin'))).toBe(true)
+    expect(isTokenLikePart(part('meld_result', 'Legendary Creature — Angel'))).toBe(true)
+    // Scryfall lists emblems as combo pieces (e.g. Sephiroth, One-Winged Angel Emblem).
+    expect(isTokenLikePart(part('combo_piece', 'Emblem'))).toBe(true)
+    expect(isTokenLikePart(part('combo_piece', 'Emblem — Elspeth'))).toBe(true)
+    expect(isTokenLikePart(part('combo_piece', 'Dungeon'))).toBe(true)
+  })
+
+  it('drops other real cards and the card itself', () => {
+    expect(isTokenLikePart(part('combo_piece', 'Legendary Creature — Human Avatar Soldier'))).toBe(false)
+    expect(isTokenLikePart(part('meld_part', 'Legendary Creature — Angel Horror'))).toBe(false)
   })
 })

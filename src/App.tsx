@@ -19,6 +19,7 @@ import FormatSelector from './components/deck/FormatSelector'
 import ImportDeckModal from './components/deck/ImportDeckModal'
 import DeckStatsPanel from './components/stats/DeckStatsPanel'
 import HelpModal from './components/help/HelpModal'
+import PlaytestIdle from './components/playtest/PlaytestIdle'
 import PlaytestView from './components/playtest/PlaytestView'
 import ProfileSwitcher from './components/profile/ProfileSwitcher'
 import WelcomeNameModal from './components/profile/WelcomeNameModal'
@@ -39,7 +40,15 @@ import { useDeck } from './state/DeckContext'
 import { DeckWorkspaceProvider } from './state/DeckListContext'
 import { JumpToCardProvider } from './state/JumpToCardContext'
 import { ProfileProvider, useProfiles } from './state/ProfileContext'
-import { isPlaytestWindow, onSwitchToInlineRequested, openDedicatedPlaytestWindow } from './utils/playtestWindowBridge'
+import {
+  isPlaytestWindow,
+  isPlaytestWindowIdle,
+  markPlaytestWindowIdle,
+  onPlaytestResumeRequested,
+  onSwitchToInlineRequested,
+  openDedicatedPlaytestWindow,
+  resumeIdlePlaytestWindow,
+} from './utils/playtestWindowBridge'
 import { requestAutoOpenMultiplayer } from './utils/multiplayerEntryBridge'
 
 const WELCOME_NAME_PROMPTED_KEY = 'mtgdb:welcomeNamePrompted'
@@ -64,6 +73,8 @@ function AppShell() {
   // Only used in 'inline' playtest-window mode (see usePlaytestWindowMode) — 'window' mode
   // never touches this, it opens a separate OS/browser window instead of swapping this one.
   const [playtestOpen, setPlaytestOpen] = useState(false)
+  // Dedicated Playtest window only: showing the wallpaper rather than a game.
+  const [playtestIdle, setPlaytestIdle] = useState(() => isPlaytestWindow && isPlaytestWindowIdle())
   const [draftOpen, setDraftOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
   const [searchExpanded, setSearchExpanded] = useState(false)
@@ -110,6 +121,41 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [undo, redo, playtestOpen])
 
+  // Type-to-search: the deck editor has no letter hotkeys, so a printable key pressed while
+  // nothing editable has focus starts a fresh card search — the panel opens, the typed character
+  // becomes the query, and focus lands in the box so the rest of the word follows. Space is left
+  // alone (it activates a focused button), as are modified keys (Ctrl+Z etc. above) and anything
+  // behind a modal or in Playtest, which has its own keyboard controls.
+  useEffect(() => {
+    if (isPlaytestWindow || playtestOpen) return
+    // True between the first keystroke and focus landing in the box: a fast typist's next key can
+    // arrive in that gap, and it should extend the query rather than restart it.
+    let focusPending = false
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      if (event.key.length !== 1 || event.key === ' ') return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      if (isDismissableLayerOpen()) return
+      event.preventDefault()
+      const key = event.key
+      setSearchText((prev) => (focusPending ? prev + key : key))
+      setSearchExpanded(true)
+      focusPending = true
+      // The input may not exist yet when the panel was collapsed, so wait for the render.
+      setTimeout(() => {
+        focusPending = false
+        const input = document.querySelector<HTMLInputElement>('[data-tutorial-id="search-input"]')
+        if (!input) return
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      }, 0)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [playtestOpen])
+
   // Seamless window→inline handoff: the dedicated Playtest window asks us (the main window)
   // to take over in inline mode, then closes itself — see PlaytestView's toggle button and
   // utils/playtestWindowBridge. Only meaningful here, never on the dedicated window itself.
@@ -117,6 +163,12 @@ function AppShell() {
     if (isPlaytestWindow) return
     return onSwitchToInlineRequested(() => setPlaytestOpen(true))
   }, [])
+
+  // On the wallpaper, "Playtest" in the main window starts a game here again.
+  useEffect(() => {
+    if (!playtestIdle) return
+    return onPlaytestResumeRequested(resumeIdlePlaytestWindow)
+  }, [playtestIdle])
 
   // The tour drives navigation itself rather than waiting for the user to click their way
   // there — each step names which top-level view its target lives in, so just follow it. A
@@ -159,9 +211,9 @@ function AppShell() {
   }, [tutorial.currentStep, tutorial.stepIndex, deck.cards.length, deckDispatch, isPlaytestWindow])
 
   if (isPlaytestWindow) {
-    // window.close() closes this whole window (Electron: the dedicated Playtest
-    // BrowserWindow; plain browser dev fallback: the window.open() popup) rather than
-    // navigating back to a deck editor that was never rendered here in the first place.
+    // There's no deck editor in this window to go back to, so leaving a game shows a wallpaper
+    // and keeps the window (and its spot on a second monitor) until it's closed like any other.
+    if (playtestIdle) return <PlaytestIdle onResume={resumeIdlePlaytestWindow} />
     if (deck.cards.length === 0) {
       return (
         <div className="app-loading">
@@ -172,7 +224,14 @@ function AppShell() {
         </div>
       )
     }
-    return <PlaytestView onClose={() => window.close()} />
+    return (
+      <PlaytestView
+        onClose={() => {
+          markPlaytestWindowIdle()
+          setPlaytestIdle(true)
+        }}
+      />
+    )
   }
 
   if (playtestOpen) {
@@ -212,59 +271,73 @@ function AppShell() {
 
   return (
     <div className="app-shell">
+      {/* Grouped left to right: who (brand, profile), what (the open deck, its format, its
+          commander), play (Playtest is the one primary button), deck files, then app icons. */}
       <header className="app-header">
-        <h1>DoubleStrike</h1>
-        <ProfileSwitcher />
-        <span className="app-header__deck-name">{deck.name}</span>
-        <FormatSelector />
-        {deck.format === 'commander' && (
-          <button type="button" onClick={() => setCommanderBrowserOpen(true)}>
-            Choose Commander
+        <div className="app-header__group app-header__brand">
+          <h1>DoubleStrike</h1>
+          <ProfileSwitcher />
+        </div>
+        <div className="app-header__group app-header__deck">
+          <span className="app-header__deck-name" title={deck.name}>
+            {deck.name}
+          </span>
+          <FormatSelector />
+          {deck.format === 'commander' && (
+            <button type="button" onClick={() => setCommanderBrowserOpen(true)}>
+              Choose Commander
+            </button>
+          )}
+        </div>
+        <div className="app-header__group app-header__play">
+          <button type="button" className="app-header__primary" data-tutorial-id="playtest-button" onClick={handleOpenPlaytest} disabled={deck.cards.length === 0}>
+            Playtest
           </button>
-        )}
-        <button type="button" data-tutorial-id="playtest-button" onClick={handleOpenPlaytest} disabled={deck.cards.length === 0}>
-          Playtest
-        </button>
-        {/* Jumps straight into Playtest with its Multiplayer modal already open — see
-            multiplayerEntryBridge's doc — so hosting/joining a pod doesn't need "Playtest" as a
-            separate first click just to reach the button that used to live only in there. */}
-        <button
-          type="button"
-          onClick={() => {
-            requestAutoOpenMultiplayer()
-            handleOpenPlaytest()
-          }}
-          disabled={deck.cards.length === 0}
-          title="Host or join a multiplayer pod"
-        >
-          Multiplayer
-        </button>
-        {isDraftModeEnabled() && (
-          <button type="button" onClick={() => setDraftOpen(true)}>
-            Draft
+          {/* Jumps straight into Playtest with its Multiplayer modal already open — see
+              multiplayerEntryBridge's doc — so hosting/joining a pod doesn't need "Playtest" as a
+              separate first click just to reach the button that used to live only in there. */}
+          <button
+            type="button"
+            onClick={() => {
+              requestAutoOpenMultiplayer()
+              handleOpenPlaytest()
+            }}
+            disabled={deck.cards.length === 0}
+            title="Host or join a multiplayer pod"
+          >
+            Multiplayer
           </button>
-        )}
-        <button type="button" onClick={() => setImportOpen(true)}>
-          Import
-        </button>
-        <button type="button" onClick={() => setExportOpen(true)}>
-          Export
-        </button>
-        <button type="button" onClick={() => setManagerOpen(true)}>
-          My Decks
-        </button>
-        <button type="button" className="app-header__help" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}>
-          ⚙
-        </button>
-        <button
-          type="button"
-          className="app-header__help"
-          data-tutorial-id="help-button"
-          aria-label="Help"
-          onClick={() => setHelpOpen(true)}
-        >
-          ?
-        </button>
+          {isDraftModeEnabled() && (
+            <button type="button" onClick={() => setDraftOpen(true)}>
+              Draft
+            </button>
+          )}
+        </div>
+        <div className="app-header__group app-header__files" role="group" aria-label="Deck files">
+          <button type="button" onClick={() => setManagerOpen(true)}>
+            My Decks
+          </button>
+          <button type="button" onClick={() => setImportOpen(true)}>
+            Import
+          </button>
+          <button type="button" onClick={() => setExportOpen(true)}>
+            Export
+          </button>
+        </div>
+        <div className="app-header__group app-header__icons">
+          <button type="button" className="app-header__help" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}>
+            ⚙
+          </button>
+          <button
+            type="button"
+            className="app-header__help"
+            data-tutorial-id="help-button"
+            aria-label="Help"
+            onClick={() => setHelpOpen(true)}
+          >
+            ?
+          </button>
+        </div>
       </header>
       <main
         className={[

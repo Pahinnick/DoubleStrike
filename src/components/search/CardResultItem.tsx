@@ -6,6 +6,9 @@ import { useHoverPreview } from '../../hooks/useHoverPreview'
 import { useSimilarCardsTrigger } from '../../hooks/useSimilarCardsTrigger'
 import { getCardImageUrl, type CardSizeKey } from '../../utils/cardSize'
 import { setDragCardData } from '../../utils/dragCard'
+import { chipInfo } from '../../utils/cardChip'
+import { toSnapshot } from '../../storage/cardCache'
+import ArtChip from '../shared/ArtChip'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
 import { playCue } from '../../utils/sound'
 
@@ -15,9 +18,11 @@ type Props = {
   cardSize: CardSizeKey
   /** Copies of this card the open deck already runs, per board — undefined when it runs none. */
   inDeck?: MembershipCount
+  /** Draw the result as an art chip (Settings → deck grid and search style). */
+  chip?: boolean
 }
 
-function CardResultItem({ card, onAdd, cardSize, inDeck }: Props) {
+function CardResultItem({ card, onAdd, cardSize, inDeck, chip }: Props) {
   const [hoverHandlers] = useHoverPreview(card)
   const onContextMenu = useSimilarCardsTrigger(card)
   const image = getDisplayImage(card)
@@ -39,7 +44,7 @@ function CardResultItem({ card, onAdd, cardSize, inDeck }: Props) {
   return (
     <button
       type="button"
-      className={`card-result-item ${inDeck ? 'is-in-deck' : ''}`}
+      className={`card-result-item ${inDeck ? 'is-in-deck' : ''} ${chip && image ? 'is-chip' : ''}`}
       title={inDeckLabel}
       draggable
       onDragStart={(event) => setDragCardData(event, { scryfallId: card.id, board: null })}
@@ -48,7 +53,9 @@ function CardResultItem({ card, onAdd, cardSize, inDeck }: Props) {
       {...hoverHandlers}
       onMouseEnter={handleMouseEnter}
     >
-      {image ? (
+      {chip && image ? (
+        <ArtChip info={chipInfo(toSnapshot(card))} name={card.name} src={image.art_crop ?? getCardImageUrl(image, cardSize)} fluid />
+      ) : image ? (
         <img src={getCardImageUrl(image, cardSize)} alt={card.name} loading="lazy" />
       ) : (
         <div className="card-result-item__placeholder">{card.name}</div>

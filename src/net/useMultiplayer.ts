@@ -25,6 +25,9 @@ export type MultiplayerSession = {
   statusDetail: string | null
   /** Host's room code to share; null until hosting registers. */
   roomCode: string | null
+  /** The code this client joined as a guest (roomCode stays null for a guest — only the host
+   *  registers one). Used to rejoin the same room from the other Playtest window. */
+  joinedCode: string | null
   /** This client's own seat, or null before it's assigned. */
   seat: Seat | null
   /** Opponents' latest public boards, keyed by playerId (never includes self). */
@@ -39,7 +42,10 @@ export type MultiplayerSession = {
   /** True once the transport is live (regardless of how many others are seated). */
   isActive: boolean
   host: () => Promise<void>
-  join: (roomCode: string) => Promise<void>
+  join: (roomCode: string, options?: PeerConnectionOptions) => Promise<void>
+  /** This connection's join key, or null with no connection — handed to the other Playtest window
+   *  along with the playerId when a guest switches windows (see requestPodRejoin). */
+  getJoinKey: () => string | null
   /** Open the room at `roomCode`, or join it if someone already has — lets two players meet at a
    *  pre-agreed code (a draft table) without deciding who hosts. */
   /** Host the room with this code, or join it if it's already open. `maxPlayers` caps the room
@@ -143,6 +149,7 @@ export function useMultiplayer(
   useKeepActiveWhile(status === 'connected' || status === 'connecting')
   const [statusDetail, setStatusDetail] = useState<string | null>(null)
   const [roomCode, setRoomCode] = useState<string | null>(null)
+  const [joinedCode, setJoinedCode] = useState<string | null>(null)
   const [seat, setSeat] = useState<Seat | null>(null)
   const [boards, setBoards] = useState<Map<string, PublicBoard>>(new Map())
   const [activeSeat, setActiveSeat] = useState<Seat | null>(null)
@@ -155,6 +162,7 @@ export function useMultiplayer(
     setStatus('idle')
     setStatusDetail(null)
     setRoomCode(null)
+    setJoinedCode(null)
     setSeat(null)
     setBoards(new Map())
     setActiveSeat(null)
@@ -234,9 +242,10 @@ export function useMultiplayer(
   }, [ensureConnection])
 
   const join = useCallback(
-    async (code: string) => {
+    async (code: string, options?: PeerConnectionOptions) => {
       setRole('guest')
-      await ensureConnection().joinGame(code)
+      setJoinedCode(code)
+      await ensureConnection(options).joinGame(code)
     },
     [ensureConnection],
   )
@@ -252,11 +261,14 @@ export function useMultiplayer(
         connRef.current?.disconnect()
         connRef.current = null
         setRole('guest')
+        setJoinedCode(code)
         await ensureConnection().joinGame(code)
       }
     },
     [ensureConnection],
   )
+
+  const getJoinKey = useCallback(() => connRef.current?.joinKey ?? null, [])
 
   const requestSeat = useCallback((seat: Seat) => {
     connRef.current?.requestSeat(seat)
@@ -344,6 +356,8 @@ export function useMultiplayer(
     status,
     statusDetail,
     roomCode,
+    joinedCode,
+    getJoinKey,
     seat,
     boards,
     activeSeat,

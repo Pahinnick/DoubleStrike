@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react'
 import { isLandCard } from '../../engine/cardTypes'
-import { computeCastabilityIndex } from '../../engine/castability'
+import { isRampSource, useDeckCastability } from '../../hooks/useDeckCastability'
 import { computeColorPipTotals, computeManaCurve } from '../../engine/deckStats'
-import { parseManaCost } from '../../engine/manaCost'
-import { averageManaValue, DEFAULT_LAND_DROP_CONFIDENCE, recommendTotalLands, splitLandsByColorNeed } from '../../engine/manaRecommendation'
-import { deriveManaBase, deriveRampSources, manaBaseFromOverride, withRampSources, type DeckLandInput } from '../../engine/manaSources'
+import { averageManaValue, landDropOdds, recommendTotalLands, splitLandsByColorNeed } from '../../engine/manaRecommendation'
+import { deriveManaBase, manaBaseFromOverride, type DeckLandInput } from '../../engine/manaSources'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
 import { useSaltScores } from '../../hooks/useSaltScores'
 import { useDeck } from '../../state/DeckContext'
@@ -31,17 +30,6 @@ type Props = {
 
 function isLand(snapshot: CardSnapshot): boolean {
   return isLandCard(snapshot)
-}
-
-/**
- * A mana rock or mana dork: an artifact or creature that taps for mana itself (non-empty
- * produced_mana). Deliberately excludes other card types that carry produced_mana — instants/
- * sorceries are one-shot bursts (e.g. An Offer You Can't Refuse), not repeatable sources, and
- * enchantment-based ramp is rare enough to keep out of scope.
- */
-function isRampSource(snapshot: CardSnapshot): boolean {
-  if (isLand(snapshot) || (snapshot.produced_mana?.length ?? 0) === 0) return false
-  return snapshot.type_line.includes('Artifact') || snapshot.type_line.includes('Creature')
 }
 
 function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
@@ -134,20 +122,7 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
     return entries
   }, [mainboard, snapshots])
 
-  const rampSources = useMemo(
-    () => deriveRampSources(rampEntries.map((entry) => ({ quantity: entry.quantity, producedMana: entry.colors as Color[] }))),
-    [rampEntries],
-  )
-
-  // Ramp (mana rocks/dorks) is folded in for calculation purposes only — it never changes what
-  // "Total lands" shows in the Mana Base section, just the Avg Turn and Suggested numbers.
-  const augmentedManaBase = useMemo(() => withRampSources(manaBase, rampSources), [manaBase, rampSources])
-
-  const castabilityIndex = useMemo(() => {
-    if (deckSize === 0 || nonlandEntries.length === 0) return new Map()
-    const pipRequirements = nonlandEntries.map((entry) => parseManaCost(entry.card.mana_cost))
-    return computeCastabilityIndex(pipRequirements, augmentedManaBase, deckSize, true)
-  }, [nonlandEntries, augmentedManaBase, deckSize])
+  const castabilityIndex = useDeckCastability(deck, snapshots)
 
   const manaCostEntries = useMemo(
     () => nonlandEntries.map((entry) => ({ manaCost: entry.card.mana_cost, cmc: entry.card.cmc, quantity: entry.deckCard.quantity })),
@@ -156,10 +131,13 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
   const curveBuckets = useMemo(() => computeManaCurve(manaCostEntries), [manaCostEntries])
   const colorPipTotals = useMemo(() => computeColorPipTotals(manaCostEntries), [manaCostEntries])
 
-  const landDropConfidence = deck.landDropConfidence ?? DEFAULT_LAND_DROP_CONFIDENCE
-  const recommendedTotalLands = useMemo(
-    () => (deckSize === 0 ? 0 : recommendTotalLands(averageManaValue(manaCostEntries), deckSize, rampSources, landDropConfidence)),
-    [manaCostEntries, deckSize, rampSources, landDropConfidence],
+  const avgManaValue = useMemo(() => averageManaValue(manaCostEntries), [manaCostEntries])
+  const rampPieces = rampEntries.reduce((sum, entry) => sum + entry.quantity, 0)
+  const recommendedTotalLands = useMemo(() => recommendTotalLands(avgManaValue, deckSize, rampPieces), [avgManaValue, deckSize, rampPieces])
+  // Odds of a land drop on every turn through turns 3, 4 and 5 with the deck's actual lands.
+  const landDropTurns = useMemo(
+    () => [3, 4, 5].map((turn) => ({ turn, odds: landDropOdds(deckSize, manaBase.totalLands, turn) })),
+    [deckSize, manaBase.totalLands],
   )
   // The suggested total divided across colors by their share of mana symbols, so the per-color
   // numbers always add up to the total — a straight "what should my mana base look like" answer.
@@ -170,10 +148,6 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
 
   function handleOverrideChange(override: ManaBaseOverride | undefined) {
     dispatch({ type: 'SET_MANA_OVERRIDE', override })
-  }
-
-  function handleLandDropConfidenceChange(confidence: number) {
-    dispatch({ type: 'SET_LAND_DROP_CONFIDENCE', confidence })
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -245,27 +219,29 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
             {refreshing ? 'Refreshing…' : '↻ Refresh card data'}
           </button>
           {bracket && <BracketSummary state={bracket} />}
-          <div className="stats-charts" data-tutorial-id="stats-charts">
-            <div className="stats-charts__curve">
-              <h3>Mana Curve</h3>
-              <ManaCurveChart buckets={curveBuckets} />
-            </div>
-            <div className="stats-charts__pie">
-              <h3>Colors</h3>
-              <ColorPieChart totals={colorPipTotals} />
-            </div>
+          <div className="stats-section" data-tutorial-id="stats-charts">
+            <h3>Mana curve</h3>
+            <ManaCurveChart buckets={curveBuckets} />
+          </div>
+          <div className="stats-section">
+            <h3>Colors</h3>
+            <ColorPieChart totals={colorPipTotals} />
           </div>
           <ManaBaseControls
             autoManaBase={autoManaBase}
             override={deck.manaBaseOverride}
             onChangeOverride={handleOverrideChange}
             recommendedTotalLands={recommendedTotalLands}
+            averageManaValue={avgManaValue}
+            rampPieces={rampPieces}
+            landDropTurns={landDropTurns}
             suggestedLandsByColor={suggestedLandsByColor}
-            landDropConfidence={landDropConfidence}
-            onChangeLandDropConfidence={handleLandDropConfidenceChange}
           />
           <RampSources entries={rampEntries} castabilityIndex={castabilityIndex} />
-          <AvgTurnTable entries={nonlandEntries} castabilityIndex={castabilityIndex} />
+          <div className="stats-avg-turn">
+            <h3>Avg turn castable</h3>
+            <AvgTurnTable entries={nonlandEntries} castabilityIndex={castabilityIndex} />
+          </div>
         </>
       )}
     </section>

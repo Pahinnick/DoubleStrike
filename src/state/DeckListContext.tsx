@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { ScryfallCard } from '../api/scryfallTypes'
+import type { Format } from '../utils/scryfallQuery'
 import BootstrapError from '../components/shared/BootstrapError'
 import { getAutoCategory } from '../engine/cardCategory'
 import { saveSnapshots } from '../storage/cardCache'
@@ -33,8 +34,9 @@ type DeckListContextValue = {
   decks: DeckSummary[]
   activeDeckId: string
   switchDeck: (id: string) => Promise<void>
-  /** Creates, saves and switches to a new empty deck; resolves with its id. */
-  createDeck: (name: string) => Promise<string>
+  /** Creates, saves and switches to a new empty deck; resolves with its id. `format` is optional:
+   *  import and draft create decks before they know (or care about) one. */
+  createDeck: (name: string, format?: Format) => Promise<string>
   deleteDeck: (id: string) => Promise<void>
   renameDeck: (id: string, name: string) => Promise<void>
 }
@@ -197,8 +199,8 @@ export function DeckWorkspaceProvider({ profileId, children }: { profileId: stri
   )
 
   const createDeck = useCallback(
-    async (name: string) => {
-      const newDeck = createEmptyDeck(name)
+    async (name: string, format?: Format) => {
+      const newDeck = format ? { ...createEmptyDeck(name), format } : createEmptyDeck(name)
       await saveDeck(profileId, newDeck)
       savedDeckRef.current = newDeck
       dispatch({ type: 'LOAD_DECK', deck: newDeck })

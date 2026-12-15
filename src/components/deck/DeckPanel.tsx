@@ -5,8 +5,11 @@ import { useCategoryRecommendationsContext } from '../shared/CategoryRecommendat
 import { useCommanderRecommendationsContext } from '../shared/CommanderRecommendationsContext'
 import { COMMANDERS_LABEL, groupByCategory, groupByType, TOKEN_CARDS_LABEL, type DeckCardEntry } from '../../engine/deckGrouping'
 import { computeDeckLegality } from '../../engine/legality'
+import { isLandCard } from '../../engine/cardTypes'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
+import { castabilityKey, useDeckCastability } from '../../hooks/useDeckCastability'
 import { useCommanderNames } from '../../hooks/useCommanderNames'
+import { useProfileSettings } from '../../hooks/useProfileSettings'
 import { useSaltScores } from '../../hooks/useSaltScores'
 import { useDeck } from '../../state/DeckContext'
 import { useJumpToCardContext } from '../../state/JumpToCardContext'
@@ -39,6 +42,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
   const { setOpenCategory } = useCategoryRecommendationsContext()
   const { setOpen: setCommanderRecommendationsOpen } = useCommanderRecommendationsContext()
   const commanderNames = useCommanderNames()
+  const { deckCardStyle } = useProfileSettings()
   const [activeBoard, setActiveBoard] = useState<Board>('mainboard')
   const [layout, setLayout] = useState<Layout>('grid')
   const [groupBy, setGroupBy] = useState<GroupBy>('category')
@@ -57,6 +61,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
 
   const uniqueIds = useMemo(() => [...new Set(deck.cards.map((c) => c.scryfallId))], [deck.cards])
   const [snapshots] = useCardSnapshots(uniqueIds)
+  const castability = useDeckCastability(deck, snapshots)
   const cardNames = useMemo(() => [...new Set([...snapshots.values()].map((s) => s.name))], [snapshots])
   const [saltScores] = useSaltScores(cardNames)
 
@@ -143,6 +148,8 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
               salt={snapshot ? saltScores.get(snapshot.name) : undefined}
               issueReasons={cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`) ?? []}
               cardSize={cardSize}
+              chip={deckCardStyle === 'chip'}
+              avgTurn={snapshot && !isLandCard(snapshot) ? castability.get(castabilityKey(snapshot))?.expectedTurn : undefined}
               canDesignateCommander={canDesignateCommander}
               otherBoard={otherBoard}
               onSetQuantity={(quantity) =>
@@ -263,6 +270,11 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
         // for this commander, the same list the search pane's Recommended button opens. Unlike the
         // category recommendations above it isn't tag-driven, so it works in any grouping mode.
         const isCommanderGroup = group.label === COMMANDERS_LABEL && commanderNames.length > 0
+        // Cards in this group with a legality problem — lights the whole category red so a
+        // collapsed or scrolled-past group still tells you it's hiding something to fix.
+        const issueCount = group.entries.filter(
+          ({ deckCard }) => (cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`)?.length ?? 0) > 0,
+        ).length
         return (
           <DeckCardGroupDropZone
             key={group.label || 'all'}
@@ -280,7 +292,9 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
               dispatch({ type: 'SET_CARD_CATEGORY', scryfallId, board, category })
             }}
           >
-            <div className="deck-card-group">
+            <div
+              className={`deck-card-group ${group.label ? 'has-header' : ''} ${isCollapsed ? 'is-collapsed' : ''} ${issueCount > 0 ? 'has-issue' : ''}`}
+            >
               {group.label && (
                 <h3 className="deck-card-group__header">
                   <button
@@ -313,9 +327,18 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
                     <span className={`deck-card-group__chevron ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true">
                       ▸
                     </span>
-                    {group.label}
+                    <span className="deck-card-group__label">{group.label}</span>
+                    <span className="deck-card-group__rule" aria-hidden="true" />
+                    {issueCount > 0 && (
+                      <span
+                        className="deck-card-group__issues"
+                        title={`${issueCount} ${issueCount === 1 ? 'card has' : 'cards have'} a deck error`}
+                      >
+                        ⚠ {issueCount}
+                      </span>
+                    )}
+                    <span className="deck-card-group__count">{group.entries.length}</span>
                   </button>
-                  <span className="deck-card-group__count">({group.entries.length})</span>
                 </h3>
               )}
               {!isCollapsed && renderEntries(group.entries)}

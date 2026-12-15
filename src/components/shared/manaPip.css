@@ -1,0 +1,32 @@
+/* Mana symbols as small colored dots (see ManaCost.tsx): the art chips' cost corner, the stats
+   panel's tables. Sized in em, so they follow the text around them. */
+.mana-cost {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: middle;
+}
+
+.mana-pip {
+  width: 1.4em;
+  height: 1.4em;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: system-ui, 'Segoe UI', Arial, sans-serif;
+  font-size: 0.8em;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #0d0d0d;
+}
+
+.mana-pip--generic { background-color: #ece8e2; }
+.mana-pip--w { background-color: var(--color-w); }
+.mana-pip--u { background-color: var(--color-u); }
+.mana-pip--b { background-color: var(--color-b); }
+.mana-pip--r { background-color: var(--color-r); }
+.mana-pip--g { background-color: var(--color-g); }

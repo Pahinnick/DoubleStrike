@@ -17,12 +17,15 @@ export type CardFace = {
   oracle_text?: string
   colors?: string[]
   image_uris?: ImageUris
+  artist?: string
+  power?: string
+  toughness?: string
 }
 
 /** An entry in Scryfall's `all_parts` — a card related to this one (its tokens, meld halves, combo
  *  pieces, etc.). `id` is a real, resolvable Scryfall card id. We keep `'token'`, `'meld_result'` and
  *  the game's helper cards (dungeons, emblems, the Ring, the Monarch — see cardCache.ts's
- *  isGameHelperPart) in CardSnapshot.related_tokens: cards you're never expected to own a literal
+ *  isTokenLikePart) in CardSnapshot.related_tokens: cards you're never expected to own a literal
  *  deck-slot copy of. */
 export type RelatedCard = {
   object: 'related_card'
@@ -58,8 +61,13 @@ export type ScryfallCard = {
   colors?: string[]
   color_identity: string[]
   produced_mana?: string[]
+  /** Printed power/toughness as strings — Scryfall uses strings because of values like '*' or '1+*'. */
+  power?: string
+  toughness?: string
   image_uris?: ImageUris
   card_faces?: CardFace[]
+  /** Credited illustrator. Double-faced cards carry it per face instead. */
+  artist?: string
   legalities: Record<string, LegalityStatus>
   set?: string
   set_name?: string

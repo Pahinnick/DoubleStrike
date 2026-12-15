@@ -25,6 +25,10 @@
   --text-dim: #9a9ca1;
   --accent: #8b7cf6;
   --accent-rgb: 139, 124, 246;
+  /* Translucent wash for grouped panels (deck categories): lighten on dark themes, darken on
+     light ones, so a group reads as a separate surface whatever the base color is. */
+  --group-tint: rgba(255, 255, 255, 0.045);
+  --group-tint-border: rgba(255, 255, 255, 0.08);
 }
 
 :root[data-theme='light'] {
@@ -40,6 +44,8 @@
   --text-dim: #5b5d63;
   --accent: #6d5bd0;
   --accent-rgb: 109, 91, 208;
+  --group-tint: rgba(0, 0, 0, 0.045);
+  --group-tint-border: rgba(0, 0, 0, 0.09);
 }
 
 /* Fun themes below, one per basic land type — colors echo the WUBRG mana identity. */
@@ -57,6 +63,8 @@
   --text-dim: #8a7a5c;
   --accent: #b8912a;
   --accent-rgb: 184, 145, 42;
+  --group-tint: rgba(0, 0, 0, 0.045);
+  --group-tint-border: rgba(0, 0, 0, 0.09);
 }
 
 :root[data-theme='island'] {

@@ -23,8 +23,11 @@ export function zeroManaPool(): Record<ManaColorKey, number> {
 
 /** CSS `background` value for a hard-edged color-pip stripe — one solid band per color, in WUBRG
  *  order, no blending between adjacent bands (unlike a normal gradient). An empty color list (a
- *  colorless commander, or no commander at all) falls back to the colorless swatch as a single band. */
-export function colorStripeBackground(colors: readonly Color[]): string {
+ *  colorless commander, or no commander at all) falls back to the colorless swatch as a single band.
+ *  `angle` is the gradient direction: the default 135 gives diagonal bands at 45°, which the user
+ *  found easier to read on every chip (art chips and My Decks' deck chips alike); 90 would give
+ *  side-by-side vertical bands. */
+export function colorStripeBackground(colors: readonly Color[], angle = 135): string {
   const bands: readonly ManaColorKey[] = colors.length > 0 ? colors : ['C']
   if (bands.length === 1) return `var(--color-${bands[0].toLowerCase()})`
   const step = 100 / bands.length
@@ -32,7 +35,7 @@ export function colorStripeBackground(colors: readonly Color[]): string {
     const varName = `var(--color-${color.toLowerCase()})`
     return [`${varName} ${i * step}%`, `${varName} ${(i + 1) * step}%`]
   })
-  return `linear-gradient(90deg, ${stops.join(', ')})`
+  return `linear-gradient(${angle}deg, ${stops.join(', ')})`
 }
 
 /** Reading order (bottom of a stacked bar to top), not draw order — see sortManaStack. */

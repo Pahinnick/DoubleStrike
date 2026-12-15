@@ -20,10 +20,97 @@
 }
 
 .app-header__deck-name {
-  color: var(--text-dim);
-  font-size: 0.9rem;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Top bar grouping (restyle 2026-12-13; delete this block and the group <div>s in App.tsx
+   to walk it back). Groups sit apart with a hairline between them; the open deck's group takes
+   the slack so the play and file buttons stay pinned right. ---- */
+.app-header {
+  gap: 0;
+}
+
+.app-header__group {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0 0.85rem;
+  min-width: 0;
+}
+
+.app-header__group + .app-header__group {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.app-header__brand {
+  padding-left: 0;
+}
+
+.app-header__icons {
+  padding-right: 0;
+  gap: 0.3rem;
+}
+
+.app-header__deck {
   flex: 1;
 }
+
+/* The one filled button: starting a game is what the bar is mostly for. */
+.app-header .app-header__primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+  padding-inline: 1.1em;
+}
+
+.app-header .app-header__primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+/* My Decks / Import / Export read as one segmented control. */
+.app-header__files {
+  gap: 0;
+}
+
+.app-header__files button {
+  border-radius: 0;
+}
+
+.app-header__files button + button {
+  margin-left: -1px;
+}
+
+.app-header__files button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.app-header__files button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+/* Settings and Help: quiet round icons rather than two more boxed buttons. */
+.app-header .app-header__help {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--text-dim);
+}
+
+.app-header .app-header__help:hover {
+  color: var(--text);
+  background-color: var(--bg-panel-raised);
+  border-color: var(--border-subtle);
+}
+/* ---- end top bar grouping ---- */
 
 .app-header__help {
   width: 1.9em;

@@ -59,6 +59,88 @@
   font-size: 0.95rem;
 }
 
+/* ---- Top bar grouping (restyle 2026-12-13; walk back from the play-screen backup). Groups sit
+   apart with a hairline between them: what's being played, the game's own actions as one
+   segmented control, extras, then quiet round icons and the way out. ---- */
+.playtest__topbar {
+  gap: 0;
+  row-gap: 0.4rem;
+}
+
+.playtest__topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.75rem;
+}
+
+.playtest__topbar-group + .playtest__topbar-group {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.playtest__topbar-info {
+  padding-left: 0;
+}
+
+.playtest__topbar-game {
+  gap: 0;
+}
+
+.playtest__topbar-game button {
+  border-radius: 0;
+}
+
+.playtest__topbar-game button + button {
+  margin-left: -1px;
+}
+
+.playtest__topbar-game button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.playtest__topbar-game button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+.playtest__toggle.is-on {
+  border-color: var(--accent);
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.playtest__topbar-icons {
+  gap: 0.2rem;
+  border-left: none !important;
+}
+
+.playtest__topbar-icons button {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--text-dim);
+}
+
+.playtest__topbar-icons button:hover {
+  color: var(--text);
+  background-color: var(--bg-panel-raised);
+  border-color: var(--border-subtle);
+}
+
+.playtest__topbar .playtest__close {
+  margin-left: 0.5rem;
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.playtest__topbar .playtest__close:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+/* ---- end top bar grouping ---- */
+
 .playtest__turn {
   color: var(--text-dim);
   font-size: 0.9rem;
@@ -452,6 +534,145 @@
   }
 }
 
+/* Painted playmat skins (BattlefieldPaintedMat): stacked art layers, clipped to the mat's rounded
+   edge and dimmed so cards on top stay the thing you read. Each layer is sized past the mat on
+   every side (inline inset) so its parallax lean never shows an edge. */
+.playtest__painted-mat {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  filter: brightness(0.78) saturate(0.9);
+}
+
+.playtest__painted-mat-layer {
+  position: absolute;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  will-change: transform;
+}
+
+/* A one-shot wash of a mana color's light over the valley (screen blend, so it only ever
+   lightens), or for a turn start a warm lift along the horizon. Keyed remounts replay it. */
+.playtest__painted-mat-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: 0;
+  background: radial-gradient(ellipse 55% 42% at 50% 60%, rgba(var(--glow-rgb), 0.85), rgba(var(--glow-rgb), 0.25) 55%, transparent 80%);
+  animation: playtest-painted-mat-glow 2.2s ease-out forwards;
+}
+
+.playtest__painted-mat-glow.is-turn {
+  background: radial-gradient(ellipse 70% 22% at 50% 40%, rgba(255, 214, 160, 0.9), transparent 75%);
+  animation-duration: 2.8s;
+}
+
+/* Video mats: the loop fills the mat; the poster frame shows until it plays (or instead of it,
+   with reduced motion). */
+.playtest__painted-mat-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* Foliage clips: see-through looping video over part of the foreground layer, placed in
+   fractions of the art (inline style) so they line up with the still layer under them. */
+.playtest__painted-mat-foliage {
+  position: absolute;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+/* Water mats: the WebGL canvas that draws the pond bent by ripples while one spreads (see
+   PondRipples). It sits over the pond floor and koi, under the lily pads. */
+.playtest__pond-ripples {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+@keyframes playtest-painted-mat-glow {
+  15% {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Dust gusts (Arid Mesa): a band over the ground; each sheet is twice as wide as the mat with the
+   texture tiled twice, so sliding it left by half loops seamlessly. Opacity swells and fades in gusts. */
+.playtest__painted-mat-dust {
+  position: absolute;
+  inset: 34% -4% 0 -4%;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 75%, transparent);
+}
+
+.playtest__painted-mat-dust-sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 100%;
+  background-size: 50% 100%;
+  background-repeat: repeat-x;
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation:
+    playtest-dust-drift 9s linear infinite,
+    playtest-dust-gust 7s ease-in-out infinite;
+}
+
+.playtest__painted-mat-dust-sheet.is-second {
+  top: 12%;
+  background-size: 50% 80%;
+  animation-duration: 6.5s, 11s;
+  animation-delay: -3s, -5s;
+}
+
+@keyframes playtest-dust-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes playtest-dust-gust {
+  0%,
+  100% {
+    opacity: 0.08;
+  }
+  35% {
+    opacity: 0.75;
+  }
+  60% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playtest__painted-mat-layer {
+    transform: none !important;
+  }
+  .playtest__painted-mat-dust {
+    display: none;
+  }
+}
+
 .playtest__battlefield-hint {
   position: absolute;
   inset: 0;
@@ -481,6 +702,11 @@
   pointer-events: none;
   z-index: 40;
   animation: playtest-drop-preview-pulse 1s ease-in-out infinite;
+}
+
+/* Same turn as a tapped card (.playtest-card.is-tapped), about the same center. */
+.playtest__drop-preview.is-tapped {
+  transform: rotate(90deg);
 }
 
 @keyframes playtest-drop-preview-pulse {
@@ -728,6 +954,31 @@
   border-radius: 5px;
 }
 
+.playtest-card__placeholder--wide {
+  aspect-ratio: 7 / 5;
+}
+
+/* Hand cards render at 130px wide, well above the battlefield's 90px, so the chip scales up. */
+.playtest__hand-card .art-chip__name {
+  font-size: 12px;
+}
+
+.playtest__hand-card .art-chip__type {
+  font-size: 9px;
+}
+
+.playtest__hand-card .art-chip .mana-pip {
+  width: 16px;
+  height: 16px;
+  font-size: 12px;
+}
+
+.playtest__hand-card .art-chip__pt span {
+  min-width: 17px;
+  height: 18px;
+  font-size: 12px;
+}
+
 .playtest-card.is-tapped {
   transform: rotate(90deg);
 }
@@ -740,6 +991,52 @@
     0 0 0 3px var(--accent),
     0 0 12px 2px color-mix(in srgb, var(--accent) 60%, transparent);
   border-radius: 5px;
+}
+
+/* On top of the ring, a wash of the accent color over the card itself that flares every couple of
+   seconds — the same treatment the deck editor gives problem cards (issue-flash in deck.css), so a
+   selected card reads as selected even zoomed out or over busy art. ::before, because ::after is
+   the face-down "?" badge. Above the art and chip layers, and ignores the pointer. */
+.playtest-card.is-selected {
+  position: relative;
+}
+
+.playtest-card.is-selected::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: 5px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--accent) 55%, transparent) 0%, color-mix(in srgb, var(--accent) 18%, transparent) 50%, transparent 80%);
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--accent) 90%, transparent),
+    inset 0 0 24px 6px color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: selection-flash 2.4s ease-in-out infinite;
+}
+
+@keyframes selection-flash {
+  0%,
+  60%,
+  100% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.6;
+  }
+  86% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playtest-card.is-selected::before {
+    animation: none;
+    opacity: 0.8;
+  }
 }
 
 /* Your own face-down card still shows its real art to you (only opponents see a card-back —
@@ -878,37 +1175,108 @@
   width: 64px;
 }
 
+/* Zone piles (restyle 2026-12-13; to walk it back, restore playtest.css, ZonePile.tsx and
+   PlaytestView.tsx from the play-screen backup). Each zone has its own color and icon — violet
+   library, red graveyard, cyan exile, gold command — on the header, the pile's frame and the
+   empty slot, so the four read apart at a glance. */
 .zone-pile {
+  --zone-color: var(--accent);
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  width: 96px;
+  padding: 0.35rem 0.3rem 0.4rem;
+  border-radius: 10px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--zone-color) 16%, transparent), transparent 70%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zone-color) 28%, transparent);
+}
+
+.zone-pile--library {
+  --zone-color: #9b8cff;
+}
+
+.zone-pile--graveyard {
+  --zone-color: #e0676a;
+}
+
+.zone-pile--exile {
+  --zone-color: #4fc8e0;
+}
+
+.zone-pile--command {
+  --zone-color: #e2b84a;
+}
+
+.zone-pile__head {
+  display: flex;
   align-items: center;
   gap: 0.25rem;
-  width: 96px;
+  padding: 0 0.1rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--zone-color);
+}
+
+.zone-pile__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zone-pile__count {
+  min-width: 1.5em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--zone-color) 24%, transparent);
+  color: var(--text);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.zone-pile__icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .zone-pile__slot {
   width: 90px;
+  align-self: center;
   aspect-ratio: 5 / 7;
   border-radius: 6px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zone-color) 45%, transparent);
 }
 
 .zone-pile__slot.is-clickable {
   cursor: pointer;
 }
 
-.zone-pile__empty {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 1px dashed var(--border-subtle);
-  border-radius: 6px;
-  box-sizing: border-box;
+.zone-pile__slot.is-clickable:hover {
+  box-shadow: 0 0 0 2px var(--zone-color);
 }
 
-.zone-pile__label {
-  font-size: 0.72rem;
-  color: var(--text-dim);
-  text-align: center;
+/* An empty zone: its icon, large and faint, in a tinted slot — not a blank dashed box. */
+.zone-pile__empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  box-sizing: border-box;
+  background-color: color-mix(in srgb, var(--zone-color) 7%, rgba(0, 0, 0, 0.25));
+  color: color-mix(in srgb, var(--zone-color) 55%, transparent);
+}
+
+.zone-pile__empty .zone-pile__icon {
+  width: 38px;
+  height: 38px;
+  stroke-width: 1.4;
 }
 
 /* --- Commander tax --------------------------------------------------------- */
@@ -1207,7 +1575,9 @@
 .zone-viewer__list {
   list-style: none;
   margin: 0 0 0.75rem 0;
-  padding: 0;
+  /* Room between the scroll bar and each row's last button. */
+  padding: 0 10px 0 0;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
@@ -1223,18 +1593,35 @@
 
 .zone-viewer__row img,
 .zone-viewer__img-placeholder {
-  width: 32px;
-  border-radius: 3px;
+  flex: none;
+  width: 64px;
+  height: 46px;
+  object-fit: cover;
+  border-radius: 5px;
 }
 
 .zone-viewer__img-placeholder {
-  aspect-ratio: 5 / 7;
   background-color: var(--bg-panel-raised);
   display: block;
 }
 
+.zone-viewer__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.zone-viewer__moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
 .zone-viewer__name {
   flex: 1;
+  font-weight: 600;
   font-size: 0.85rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2845,9 +3232,11 @@
   pointer-events: auto;
 }
 
-.playtest__hand-sort-tab:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+/* On: the hand keeps itself sorted. Lit in the accent so it reads as a switch that's on. */
+.playtest__hand-sort-tab.is-on {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
 .playtest__deck-tray-header {
@@ -3124,4 +3513,220 @@
 .mp-modal__seat-current {
   font-size: 0.75rem;
   color: var(--accent);
+}
+
+/* Zone drawer (right-click a pile): slides out just left of the zone rail. */
+.zone-drawer {
+  position: fixed;
+  z-index: 1200;
+  width: 340px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  border-radius: 14px;
+  background-color: var(--bg-panel-raised);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: zone-drawer-in 0.16s ease-out;
+}
+
+@keyframes zone-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zone-drawer {
+    animation: none;
+  }
+}
+
+.zone-drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.zone-drawer__head h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.zone-drawer__count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: var(--bg-panel);
+}
+
+.zone-drawer__count > span {
+  flex: 1;
+  font-weight: 600;
+}
+
+.zone-drawer__count button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 1.2rem;
+}
+
+.zone-drawer__count input {
+  width: 56px;
+  height: 40px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 2px solid var(--accent);
+  background-color: var(--bg-panel-raised);
+  color: var(--text);
+  text-align: center;
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.zone-drawer__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.zone-drawer__grid button {
+  min-height: 42px;
+  font-weight: 600;
+}
+
+.zone-drawer__rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Panels opened from your own zones dock just left of the zone rail, where the player is already
+   working, instead of centering over a dimmed screen. The overlay stays (a click on the board
+   still closes them) but goes clear; --zone-dock-right is measured off the rail in PlaytestView. */
+.modal-overlay--zone-dock {
+  background-color: transparent;
+  justify-content: flex-end;
+  align-items: center;
+  padding: var(--zone-dock-top, 1rem) var(--zone-dock-right, 150px) var(--zone-dock-bottom, 1rem) 0;
+  box-sizing: border-box;
+}
+
+/* A fixed size — the rail's full height — so filtering or typing never makes the panel jump
+   around as the result count changes; the list scrolls inside it instead. */
+.zone-viewer--docked {
+  width: min(420px, 45vw);
+  height: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background-color: var(--bg-panel-raised);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  animation: zone-drawer-in 0.16s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zone-viewer--docked {
+    animation: none;
+  }
+}
+
+.zone-viewer__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0.5rem 0;
+}
+
+.zone-viewer__chips button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.zone-viewer__chips button.is-active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* The shuffle question after a library search: same spot as the docked panels. */
+.zone-drawer--docked {
+  top: calc((var(--zone-dock-top, 0px) + 100vh - var(--zone-dock-bottom, 0px)) / 2);
+  right: var(--zone-dock-right, 150px);
+  transform: translateY(-50%);
+  animation: none;
+}
+
+.zone-drawer--ask {
+  width: 300px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.zone-drawer__note {
+  margin: 0;
+  color: var(--text-muted, inherit);
+  font-size: 0.9rem;
+}
+
+.zone-drawer__grid .zone-drawer__primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Docked, the list takes whatever height the panel has left instead of a fixed share of the screen. */
+.zone-viewer--docked .zone-viewer__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+.zone-viewer--docked > * {
+  flex-shrink: 0;
+}
+
+.zone-viewer--docked > .zone-viewer__list {
+  flex-shrink: 1;
+}
+
+.zone-drawer__ask-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zone-drawer__wide {
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.zone-drawer__ask-form .zone-drawer__primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Scry/surveil/cascade rows: the order arrows sit at the end of the button line. */
+.zone-viewer__moves .peek-row__order {
+  margin-left: auto;
 }

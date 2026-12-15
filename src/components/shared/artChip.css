@@ -1,0 +1,167 @@
+/* Art chip (Settings → Art chips, on the Playtest battlefield and hand and in the deck editor's
+   card grid): the card's art crop in a frame tinted by its colors
+   (hard WUBRG bands, the same colorStripeBackground the deck manager uses; lands by the mana they
+   make). Mana cost sits in the top-right corner; the bottom bar holds the name on its own line,
+   then the type with P/T beside it. Portrait chips keep the full card's 5:7 footprint (every
+   drop/clamp/mirror calculation in PlaytestView uses cardW × cardH); landscape ones swap it. */
+.art-chip {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  border-radius: 6px;
+  background: var(--chip-frame);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  line-height: 1.1;
+  text-align: left;
+  color: #ffffff;
+}
+
+.art-chip--wide {
+  aspect-ratio: 7 / 5;
+}
+
+.art-chip__art {
+  position: absolute;
+  inset: 3px;
+  overflow: hidden;
+  border-radius: 4px;
+  background-color: #111114;
+}
+
+.art-chip .art-chip__art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.art-chip .mana-pip {
+  width: 13px;
+  height: 13px;
+  font-size: 10px;
+}
+
+.art-chip__corner {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.art-chip__cost {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: rgba(8, 8, 10, 0.72);
+}
+
+
+.art-chip__bar {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  padding: 14px 5px 4px;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(rgba(8, 8, 10, 0), rgba(8, 8, 10, 0.9) 34%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.art-chip__name {
+  min-width: 0;
+  font-size: 9px;
+  font-weight: 700;
+  font-variant: small-caps;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-shadow: 0 1px 2px #000000;
+}
+
+.art-chip--wide .art-chip__name {
+  -webkit-line-clamp: 1;
+  font-size: 10px;
+}
+
+.art-chip__bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 12px;
+}
+
+.art-chip__type {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.art-chip__pt {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.art-chip__pt span {
+  min-width: 13px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 2px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background-color: #0b0b0d;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* An opponent's face-down card in landscape mode: the card back cropped to the chip's shape. */
+.art-chip--back {
+  overflow: hidden;
+  background: none;
+}
+
+.art-chip.art-chip--back img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Fluid chips (the deck grid and search results, at S/M/L card sizes) size their text and badges
+   to the tile instead of the fixed sizes above, which were set for 90px battlefield cards. Needs a
+   size container (container-type: inline-size) on the tile around it. */
+.art-chip--fluid .art-chip__name {
+  font-size: clamp(10px, 10cqw, 16px);
+}
+
+.art-chip--fluid .art-chip__type {
+  font-size: clamp(8px, 7cqw, 12px);
+}
+
+.art-chip--fluid .mana-pip {
+  width: clamp(13px, 12cqw, 19px);
+  height: clamp(13px, 12cqw, 19px);
+  font-size: clamp(10px, 9cqw, 14px);
+}
+
+.art-chip--fluid .art-chip__pt span {
+  min-width: clamp(14px, 12cqw, 20px);
+  height: clamp(15px, 13cqw, 21px);
+  font-size: clamp(10px, 9.5cqw, 14px);
+}

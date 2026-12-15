@@ -10,6 +10,7 @@ import {
   setDefaultProfile as setDefaultProfileInStore,
   updateProfileSettings as updateProfileSettingsInStore,
 } from '../storage/profileRepository'
+import { announceSettingsChanged, subscribeToSettingsChanges } from '../storage/settingsSync'
 import type { Profile, ProfileSettings } from './types'
 
 type ProfileContextValue = {
@@ -136,13 +137,33 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           return { ...p, settings: merged }
         }),
       )
-      const next = settingsWriteQueueRef.current.then(() => updateProfileSettingsInStore(id, merged))
+      // The write merges `partial` into what's in storage NOW, not into this window's copy: the
+      // main window and the Playtest window each hold their own, and writing a whole stale copy
+      // put back values the other window had since changed (a hand style flipped back to Full
+      // card that way). Then every other open window is told, and this one adopts the result.
+      const next = settingsWriteQueueRef.current.then(async () => {
+        const stored = (await listProfiles()).find((p) => p.id === id)?.settings ?? merged
+        const toWrite: ProfileSettings = { ...stored, ...partial }
+        await updateProfileSettingsInStore(id, toWrite)
+        announceSettingsChanged(id, toWrite)
+        setProfiles((prev) => prev.map((p) => (p.id === id ? { ...p, settings: toWrite } : p)))
+      })
       // Swallow here so one failed write doesn't poison the queue for every write after it —
       // the queue only needs to serialize ordering, not propagate failures to unrelated callers.
       settingsWriteQueueRef.current = next.catch(() => {})
       await next
     },
     [activeProfileId],
+  )
+
+  // Settings another window changed: take its merged settings for that profile as-is. That
+  // window already wrote them to storage, so this is display-only — no write back.
+  useEffect(
+    () =>
+      subscribeToSettingsChanges((profileId, settings) => {
+        setProfiles((prev) => prev.map((p) => (p.id === profileId ? { ...p, settings } : p)))
+      }),
+    [],
   )
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId)

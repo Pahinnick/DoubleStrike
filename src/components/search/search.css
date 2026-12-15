@@ -308,13 +308,10 @@
   border-color: var(--accent);
 }
 
+/* Stays dimmed on hover too: the zoomed hover preview already shows the card at full brightness,
+   and un-dimming here made "already in the deck" vanish exactly when you were looking at it. */
 .card-result-item.is-in-deck img {
   opacity: 0.55;
-}
-
-.card-result-item.is-in-deck:hover img,
-.card-result-item.is-in-deck:focus-visible img {
-  opacity: 1;
 }
 
 .card-result-item__in-deck {
@@ -395,4 +392,29 @@
   margin-top: 0.6rem;
   font-size: 0.85rem;
   color: var(--text-dim);
+}
+
+/* Art chip results (Settings → deck grid and search style). The chip's mana cost takes the top
+   right and its name/type strip the bottom, so the price and in-deck badges stack top left. */
+.card-result-item.is-chip {
+  container-type: inline-size;
+}
+
+.card-result-item.is-chip .art-chip {
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 8px;
+}
+
+.card-result-item.is-chip .card-result-item__price {
+  top: 0.3rem;
+  bottom: auto;
+  left: auto;
+  right: 0.3rem;
+}
+
+.card-result-item.is-chip .card-result-item__in-deck {
+  top: 1.55rem;
+  left: auto;
+  right: 0.3rem;
 }

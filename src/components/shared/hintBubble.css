@@ -1,0 +1,64 @@
+.hint-bubble {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--group-tint-border, var(--border-subtle));
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-dim);
+  cursor: help;
+}
+
+/* Just the "i" in a serif italic; the tooltip text keeps the app's font. */
+.hint-bubble > span[aria-hidden='true'] {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.hint-bubble:hover,
+.hint-bubble:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* Opens below and to the left, since these sit at the right edge of side panels. */
+.hint-bubble__text {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: -6px;
+  z-index: 50;
+  width: 280px;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-panel-raised);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-weight: 400;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+
+.hint-bubble__text p {
+  margin: 0 0 0.4rem;
+}
+
+.hint-bubble__text p:last-child {
+  margin-bottom: 0;
+}
+
+.hint-bubble:hover .hint-bubble__text,
+.hint-bubble:focus .hint-bubble__text {
+  opacity: 1;
+  visibility: visible;
+}

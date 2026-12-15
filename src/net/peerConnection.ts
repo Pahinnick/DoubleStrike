@@ -229,7 +229,15 @@ const rejoinDelayMs = (attempt: number) => REJOIN_BASE_DELAY_MS * 2 ** (attempt 
 // handled.
 const ATTEMPT_TIMEOUT_MS = 10_000
 
-export type PeerConnectionOptions = { maxPlayers?: number; maxSpectators?: number; seatOrder?: readonly Seat[] }
+export type PeerConnectionOptions = {
+  maxPlayers?: number
+  maxSpectators?: number
+  seatOrder?: readonly Seat[]
+  /** Reuse an earlier connection's join key instead of making a new one — for a guest moving to
+   *  the other Playtest window under the same playerId, which the host only accepts with the key
+   *  that playerId first arrived with (see HelloMessage.key). */
+  joinKey?: string
+}
 
 export class PeerConnection {
   private readonly local: LocalPlayer
@@ -251,7 +259,7 @@ export class PeerConnection {
   // whole session, like lastSeatByPlayerId, so a rejoin must prove it is the same player.
   private readonly joinKeyByPlayerId = new Map<string, string>()
   // This client's own join key, sent in every HELLO, including rejoins on this connection object.
-  private readonly joinKey = newJoinKey()
+  readonly joinKey: string
   // Cached like lastBoards (not transient like ROLL/PING) so a late joiner sees whose turn
   // it is immediately rather than a stale/default highlight until the next pass.
   private lastActiveSeat: Seat | null = null
@@ -342,6 +350,7 @@ export class PeerConnection {
     this.maxPlayers = options.maxPlayers ?? MAX_PLAYERS
     this.maxSpectators = options.maxSpectators ?? 0
     this.seatOrder = options.seatOrder ?? SEAT_JOIN_ORDER
+    this.joinKey = options.joinKey ?? newJoinKey()
   }
 
   get seat(): Seat | null {

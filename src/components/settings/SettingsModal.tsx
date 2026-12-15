@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { resetInMemoryCardCache } from '../../api/scryfall'
 import { resetCardSnapshotSession } from '../../hooks/useCardSnapshots'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
-import { useProfileSettings } from '../../hooks/useProfileSettings'
+import { MAX_PARALLAX, useProfileSettings } from '../../hooks/useProfileSettings'
 import { notifyInfo } from '../../notifications'
 import { clearCardCache } from '../../storage/cardCache'
 import ShortcutsModal from '../playtest/ShortcutsModal'
@@ -29,6 +29,14 @@ function SettingsModal({ onClose }: Props) {
     setHandDrawSide,
     cardCacheEnabled,
     setCardCacheEnabled,
+    boardCardStyle,
+    setBoardCardStyle,
+    handCardStyle,
+    setHandCardStyle,
+    deckCardStyle,
+    setDeckCardStyle,
+    parallaxStrength,
+    setParallaxStrength,
   } = useProfileSettings()
   const tutorial = useTutorialContext()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -87,6 +95,25 @@ function SettingsModal({ onClose }: Props) {
         </section>
 
         <section className="settings-modal__section">
+          <h3>Playmat depth</h3>
+          <label className="settings-modal__slider-row">
+            <span>Parallax</span>
+            <input
+              type="range"
+              min={0}
+              max={MAX_PARALLAX * 100}
+              step={25}
+              value={Math.round(parallaxStrength * 100)}
+              onChange={(event) => setParallaxStrength(Number(event.target.value) / 100)}
+            />
+            <span className="settings-modal__slider-value">{parallaxStrength === 0 ? 'Off' : `${parallaxStrength}×`}</span>
+          </label>
+          <p className="settings-modal__hint">
+            How much the painted playmats' layers shift against each other as you pan the table. Off keeps them flat.
+          </p>
+        </section>
+
+        <section className="settings-modal__section">
           <h3>Card data cache</h3>
           <label className="settings-modal__checkbox-row">
             <input type="checkbox" checked={cardCacheEnabled} onChange={(event) => setCardCacheEnabled(event.target.checked)} />
@@ -115,6 +142,37 @@ function SettingsModal({ onClose }: Props) {
           <label className="settings-modal__radio-row">
             <input type="radio" name="hand-draw-side" checked={handDrawSide === 'right'} onChange={() => setHandDrawSide('right')} />
             Right
+          </label>
+          <p className="settings-modal__hint">How cards on the battlefield are drawn. Hover still shows the full card either way.</p>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="board-card-style" checked={boardCardStyle === 'card'} onChange={() => setBoardCardStyle('card')} />
+            Full card
+          </label>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="board-card-style" checked={boardCardStyle === 'chip'} onChange={() => setBoardCardStyle('chip')} />
+            Art chips, portrait: art, name, type and power/toughness
+          </label>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="board-card-style" checked={boardCardStyle === 'chip-wide'} onChange={() => setBoardCardStyle('chip-wide')} />
+            Art chips, landscape: wider, shorter tiles that show more of the art
+          </label>
+          <p className="settings-modal__hint">How cards in your hand are drawn.</p>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="hand-card-style" checked={handCardStyle === 'card'} onChange={() => setHandCardStyle('card')} />
+            Full card
+          </label>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="hand-card-style" checked={handCardStyle === 'chip'} onChange={() => setHandCardStyle('chip')} />
+            Art chips, portrait
+          </label>
+          <p className="settings-modal__hint">How cards in the deck editor's grid view and in card search results are drawn. The list view stays as it is.</p>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="deck-card-style" checked={deckCardStyle === 'card'} onChange={() => setDeckCardStyle('card')} />
+            Full card
+          </label>
+          <label className="settings-modal__radio-row">
+            <input type="radio" name="deck-card-style" checked={deckCardStyle === 'chip'} onChange={() => setDeckCardStyle('chip')} />
+            Art chips, portrait
           </label>
         </section>
 

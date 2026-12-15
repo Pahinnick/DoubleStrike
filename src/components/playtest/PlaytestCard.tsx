@@ -7,6 +7,8 @@ import { getSnapshotImage, type CardSnapshot } from '../../storage/cardCache'
 import type { GameCard, GameZone } from '../../state/gameReducer'
 import type { FoilKind } from '../../state/types'
 import { playCue } from '../../utils/sound'
+import { chipInfo, type ChipInfo } from '../../utils/cardChip'
+import ArtChip from '../shared/ArtChip'
 import { clearCurrentDragData, setGameDragData, type GroupOffset } from './dragGameCard'
 
 // A broken CDN load gets a few spaced-out retries before giving up — same reasoning as
@@ -19,6 +21,10 @@ type CardArtProps = {
   name: string
   foil?: FoilKind
   foilPoint?: { x: number; y: number }
+  /** Draw the compact art-crop chip (Settings → Playtest → Art chips) in place of the full card. */
+  chip?: ChipInfo
+  /** Landscape chip (CARD_H_PX × CARD_W_PX) instead of the card's own portrait shape. */
+  wide?: boolean
 }
 
 /** Renders a card's art, retrying a failed image load a few times (remounting the `<img>` via a
@@ -26,7 +32,7 @@ type CardArtProps = {
  *  of being treated as a fresh, uncached request) before falling back to the same plain-text
  *  placeholder shown when there's no image data at all. Previously a broken image just sat there
  *  broken for the rest of the session with no recovery and no visual distinction from "loading." */
-function CardArt({ image, name, foil, foilPoint }: CardArtProps) {
+function CardArt({ image, name, foil, foilPoint, chip, wide }: CardArtProps) {
   const [attempt, setAttempt] = useState(0)
   const [pendingRetry, setPendingRetry] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -52,6 +58,19 @@ function CardArt({ image, name, foil, foilPoint }: CardArtProps) {
     return <span className="playtest-card__placeholder playtest-card__placeholder--art-failed">{name}</span>
   }
 
+  const onError = () => {
+    if (attempt >= IMAGE_RETRY_DELAYS_MS.length) setFailed(true)
+    else setPendingRetry(true)
+  }
+
+  if (chip) {
+    return (
+      <ArtChip info={chip} name={name} src={image.art_crop ?? image.normal} wide={wide} imgKey={attempt} onImgError={onError}>
+        {foil && <FoilShine foil={foil} point={foilPoint} />}
+      </ArtChip>
+    )
+  }
+
   return (
     <span className="playtest-card__art">
       <img
@@ -59,10 +78,7 @@ function CardArt({ image, name, foil, foilPoint }: CardArtProps) {
         src={image.small}
         alt={name}
         draggable={false}
-        onError={() => {
-          if (attempt >= IMAGE_RETRY_DELAYS_MS.length) setFailed(true)
-          else setPendingRetry(true)
-        }}
+        onError={onError}
       />
       {foil && <FoilShine foil={foil} point={foilPoint} />}
     </span>
@@ -113,15 +129,20 @@ type Props = {
    *  DeckCard.foil) — omitted entirely by the caller for opponents' cards, since foil is a local
    *  cosmetic choice on each player's own deck that never goes out over the wire. */
   foil?: FoilKind
+  /** Draw this card as an art chip instead of the full card — battlefield cards only, from the
+   *  profile's boardCardStyle setting. A hidden card stays a card back, cropped to the chip's shape. */
+  chip?: 'portrait' | 'landscape'
 }
 
-function PlaytestCard({ gameCard, snapshot, onClick, onContextMenu, readOnly, remoteOwnerId, draggableFromZone, hidden, entering, selected, groupOffsets, foil }: Props) {
+function PlaytestCard({ gameCard, snapshot, onClick, onContextMenu, readOnly, remoteOwnerId, draggableFromZone, hidden, entering, selected, groupOffsets, foil, chip }: Props) {
   const face = gameCard.showBackFace ? 'back' : 'front'
   const image = hidden ? undefined : snapshot ? getSnapshotImage(snapshot, face) : undefined
   const name = hidden
     ? 'Face-down card'
     : ((gameCard.showBackFace ? snapshot?.card_faces?.[1]?.name : undefined) ?? snapshot?.name ?? gameCard.scryfallId)
   const fallbackCard = snapshot ?? { id: gameCard.scryfallId, oracle_id: '', name }
+  const chipData = chip && !hidden && snapshot ? chipInfo(snapshot, face, gameCard.ptCounters) : undefined
+  const wide = chip === 'landscape'
   // A hidden card has nothing this client could preview (its identity was never sent to us —
   // see the `hidden` prop doc) — hooks still run unconditionally, the handlers just never get
   // spread onto the element below. Same reasoning for `hidden` gating foil: no identity, no art, no shine.
@@ -227,11 +248,17 @@ function PlaytestCard({ gameCard, snapshot, onClick, onContextMenu, readOnly, re
           : {})}
       >
         {hidden ? (
-          <img src={cardBackImage} alt={name} draggable={false} />
+          wide ? (
+            <span className="art-chip art-chip--wide art-chip--back">
+              <img src={cardBackImage} alt={name} draggable={false} />
+            </span>
+          ) : (
+            <img src={cardBackImage} alt={name} draggable={false} />
+          )
         ) : image ? (
-          <CardArt image={image} name={name} foil={foil} foilPoint={foilPoint} />
+          <CardArt image={image} name={name} foil={foil} foilPoint={foilPoint} chip={chipData} wide={wide} />
         ) : (
-          <span className="playtest-card__placeholder">{name}</span>
+          <span className={`playtest-card__placeholder ${wide ? 'playtest-card__placeholder--wide' : ''}`}>{name}</span>
         )}
       </div>
     )
@@ -300,9 +327,9 @@ function PlaytestCard({ gameCard, snapshot, onClick, onContextMenu, readOnly, re
       {...(snapshot ? { ...hoverHandlers, onMouseEnter: handleMouseEnter } : {})}
     >
       {image ? (
-        <CardArt image={image} name={name} foil={foil} foilPoint={foilPoint} />
+        <CardArt image={image} name={name} foil={foil} foilPoint={foilPoint} chip={chipData} wide={wide} />
       ) : (
-        <span className="playtest-card__placeholder">{name}</span>
+        <span className={`playtest-card__placeholder ${wide ? 'playtest-card__placeholder--wide' : ''}`}>{name}</span>
       )}
     </button>
   )

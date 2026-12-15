@@ -5,48 +5,32 @@ type Props = {
   buckets: CurveBucket[]
 }
 
-const BAR_WIDTH = 26
-const GAP = 6
-const CHART_HEIGHT = 90
-const LABEL_SPACE = 16
-
 function colorFill(color: CurveColorKey): string {
   return `var(--color-${color.toLowerCase()})`
 }
 
+/** Nonland cards by mana value as stacked bars, each split by the colors its cards need. Plain
+ *  flexbox, not a scaled SVG, so it fills the panel's width while the labels stay crisp text at a
+ *  fixed size (the same reasoning as RampSources' old bars). Each bar is labelled with its count. */
 function ManaCurveChart({ buckets }: Props) {
   const maxTotal = Math.max(1, ...buckets.map((b) => b.total))
-  const width = buckets.length * (BAR_WIDTH + GAP)
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${CHART_HEIGHT + LABEL_SPACE}`}
-      className="mana-curve-chart"
-      role="img"
-      aria-label="Mana curve by converted mana cost"
-    >
-      {buckets.map((bucket, index) => {
-        const x = index * (BAR_WIDTH + GAP)
-        let yOffset = CHART_HEIGHT - (bucket.total / maxTotal) * CHART_HEIGHT
-        const segments = sortManaStack(bucket.byColor)
-
-        return (
-          <g key={bucket.cmc}>
-            {segments.map(([color, count]) => {
-              const segmentHeight = (count / maxTotal) * CHART_HEIGHT
-              const rect = (
-                <rect key={color} x={x} y={yOffset} width={BAR_WIDTH} height={segmentHeight} fill={colorFill(color)} />
-              )
-              yOffset += segmentHeight
-              return rect
-            })}
-            <text x={x + BAR_WIDTH / 2} y={CHART_HEIGHT + 12} textAnchor="middle" fontSize="9" fill="var(--text-dim)">
-              {bucket.cmc === 7 ? '7+' : bucket.cmc}
-            </text>
-          </g>
-        )
-      })}
-    </svg>
+    <div className="mana-curve" role="img" aria-label={`Mana curve: ${buckets.map((b) => `${b.total} at ${b.cmc === 7 ? '7+' : b.cmc}`).join(', ')}`}>
+      {buckets.map((bucket) => (
+        <div key={bucket.cmc} className="mana-curve__col">
+          <span className={`mana-curve__count ${bucket.total === 0 ? 'is-empty' : ''}`}>{bucket.total}</span>
+          <div className="mana-curve__track">
+            <div className="mana-curve__bar" style={{ height: `${(bucket.total / maxTotal) * 100}%` }}>
+              {sortManaStack(bucket.byColor).map(([color, count]) => (
+                <div key={color} style={{ flexGrow: count, backgroundColor: colorFill(color) }} />
+              ))}
+            </div>
+          </div>
+          <span className="mana-curve__label">{bucket.cmc === 7 ? '7+' : bucket.cmc}</span>
+        </div>
+      ))}
+    </div>
   )
 }
 

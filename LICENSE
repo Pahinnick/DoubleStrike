@@ -29,5 +29,8 @@ This MIT license covers only the source code in this repository.
 It does not, and cannot, grant any rights to Magic: The Gathering intellectual
 property. Card names, rules text, mana symbols, and card images are the
 property of Wizards of the Coast LLC. This project displays card images served
-by Scryfall and does not redistribute them. See the Fan Content notice in
-README.md.
+by Scryfall and does not redistribute them, with one exception: a few playtest
+playmat skins are adapted from card art (listed in README.md) and ship with the
+app under the Fan Content Policy. That art stays the property of Wizards of the
+Coast and its artists, and this license does not cover it. See the Fan Content
+notice in README.md.
