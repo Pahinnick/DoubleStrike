@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
 import { MANA_COLOR_KEYS, type ManaColorKey } from '../../utils/colors'
+import { useNumberEntry } from './useNumberEntry'
 
 const MANA_LABELS: Record<ManaColorKey, string> = {
   W: 'White',
@@ -29,6 +30,7 @@ type Props = {
  *  persistent resource. */
 function ManaPool({ mana, onChange, onClear, className }: Props) {
   const interactive = !!onChange
+  const { middleClick, prompt } = useNumberEntry()
   const colors = interactive ? MANA_COLOR_KEYS : MANA_COLOR_KEYS.filter((c) => (mana[c] ?? 0) > 0)
   if (colors.length === 0) return null
 
@@ -59,7 +61,8 @@ function ManaPool({ mana, onChange, onClear, className }: Props) {
             className={`playtest__mana-pip playtest__mana-pip--${color.toLowerCase()} ${value === 0 ? 'is-empty' : ''}`}
             onClick={() => onChange!(color, 1)}
             onContextMenu={handleContextMenu}
-            title={`${label}: left-click +1, right-click -1`}
+            {...middleClick(label, value, (next) => onChange!(color, next - value))}
+            title={`${label}: left-click +1, right-click -1, middle-click to type a number`}
             aria-label={`${label}: ${value}`}
           >
             {value}
@@ -77,6 +80,7 @@ function ManaPool({ mana, onChange, onClear, className }: Props) {
           ×
         </button>
       )}
+      {prompt}
     </div>
   )
 }

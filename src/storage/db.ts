@@ -17,6 +17,8 @@ export const edhrecRecommendationsStore = createStore('mtgdb-edhrec-recommendati
 export const edhrecCoplaysStore = createStore('mtgdb-edhrec-coplays', 'coplays')
 // Every playable card's rules text (Scryfall Oracle Cards bulk), for the "Similar cards" tab. Additive.
 export const cardTextStore = createStore('mtgdb-card-text', 'text')
+// Per-deck Commander bracket results (storage/deckBracketCache.ts). Additive.
+export const deckBracketsStore = createStore('mtgdb-deck-brackets', 'brackets')
 // Draft mode — saved cubes, and later a resumable in-progress draft session. Additive store, no SCHEMA_VERSION bump needed.
 export const cubesStore = createStore('mtgdb-cubes', 'cubes')
 

@@ -2,6 +2,7 @@ import type { CSSProperties, DragEvent, MouseEvent } from 'react'
 import type { PtCounterPile } from '../../net/protocol'
 import { formatSigned, swatchFor } from './counterFormat'
 import { setCounterDragData } from './dragCounterPile'
+import { useNumberEntry } from './useNumberEntry'
 
 type Props = {
   items: PtCounterPile[]
@@ -23,6 +24,7 @@ type Props = {
  *  also draggable onto another of your own battlefield cards to move the whole pile there — see
  *  PlaytestView's per-card onDrop and gameReducer's MOVE_PT_COUNTER_PILE. */
 function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove }: Props) {
+  const { middleClick, prompt } = useNumberEntry()
   if (items.length === 0) return null
   const interactive = !!onAdjust
 
@@ -52,7 +54,8 @@ function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove 
           <span className="playtest-card__counter-pile-value">
             <span
               className="playtest-card__counter-pile-stat"
-              title={interactive ? 'Power — left-click: +1 · right-click: -1' : undefined}
+              title={interactive ? 'Power — left-click: +1 · right-click: -1 · middle-click: type a number' : undefined}
+              {...(interactive ? middleClick('Power', item.power, (next) => onAdjust!(item.id, next - item.power, 0), true) : {})}
               onClick={
                 interactive
                   ? (event) => {
@@ -75,7 +78,15 @@ function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove 
             </span>
             <span
               className="playtest-card__counter-pile-sep"
-              title={interactive ? 'Both — left-click: +1/+1 · right-click: -1/-1' : undefined}
+              title={interactive ? 'Both — left-click: +1/+1 · right-click: -1/-1 · middle-click: type a number for both' : undefined}
+              {...(interactive
+                ? middleClick(
+                    'Power and toughness',
+                    item.power,
+                    (next) => onAdjust!(item.id, next - item.power, next - item.toughness),
+                    true,
+                  )
+                : {})}
               onClick={
                 interactive
                   ? (event) => {
@@ -98,7 +109,8 @@ function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove 
             </span>
             <span
               className="playtest-card__counter-pile-stat"
-              title={interactive ? 'Toughness — left-click: +1 · right-click: -1' : undefined}
+              title={interactive ? 'Toughness — left-click: +1 · right-click: -1 · middle-click: type a number' : undefined}
+              {...(interactive ? middleClick('Toughness', item.toughness, (next) => onAdjust!(item.id, 0, next - item.toughness), true) : {})}
               onClick={
                 interactive
                   ? (event) => {
@@ -137,6 +149,7 @@ function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove 
           )}
         </div>
       ))}
+      {prompt}
     </div>
   )
 }

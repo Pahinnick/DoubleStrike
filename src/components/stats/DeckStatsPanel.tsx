@@ -8,11 +8,14 @@ import { deriveManaBase, deriveRampSources, manaBaseFromOverride, withRampSource
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
 import { useSaltScores } from '../../hooks/useSaltScores'
 import { useDeck } from '../../state/DeckContext'
+import { useOpenDeckBracket } from '../../hooks/useDeckBrackets'
+import { useProfiles } from '../../state/ProfileContext'
 import type { ManaBaseOverride } from '../../state/types'
 import type { CardSnapshot } from '../../storage/cardCache'
 import type { Color } from '../../utils/colors'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
 import AvgTurnTable from './AvgTurnTable'
+import BracketSummary from './BracketSummary'
 import ColorPieChart from './ColorPieChart'
 import LegalityBanner from './LegalityBanner'
 import ManaBaseControls from './ManaBaseControls'
@@ -47,6 +50,8 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
   // flag banned cards sitting in the sideboard or commander slot too.
   const allUniqueIds = useMemo(() => [...new Set(deck.cards.map((c) => c.scryfallId))], [deck.cards])
   const [snapshots, refreshSnapshots] = useCardSnapshots(allUniqueIds)
+  const { activeProfileId } = useProfiles()
+  const bracket = useOpenDeckBracket(activeProfileId, deck, snapshots)
   // Token reference cards sit on the mainboard for visibility but aren't real deck contents —
   // excluded from every stat here the same way they're excluded from legality checking.
   const mainboard = useMemo(() => deck.cards.filter((c) => c.board === 'mainboard' && !c.isToken), [deck.cards])
@@ -239,6 +244,7 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
           >
             {refreshing ? 'Refreshing…' : '↻ Refresh card data'}
           </button>
+          {bracket && <BracketSummary state={bracket} />}
           <div className="stats-charts" data-tutorial-id="stats-charts">
             <div className="stats-charts__curve">
               <h3>Mana Curve</h3>

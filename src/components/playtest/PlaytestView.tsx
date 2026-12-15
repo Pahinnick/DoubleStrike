@@ -3744,7 +3744,13 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                   <FlipFaceButton showingBack={!!gameCard.showBackFace} onFlip={() => dispatch({ type: 'FLIP_CARD', instanceId: gameCard.instanceId })} />
                 )}
                 <CounterPileStack
-                  items={(gameCard.counters ?? []).map((p) => ({ id: p.id, color: p.color, text: counterPileLabel(p), name: counterPileName(p.color) }))}
+                  items={(gameCard.counters ?? []).map((p) => ({
+                    id: p.id,
+                    color: p.color,
+                    text: counterPileLabel(p),
+                    name: counterPileName(p.color),
+                    value: p.value,
+                  }))}
                   side="left"
                   sourceInstanceId={gameCard.instanceId}
                   onAdjust={(pileId, delta) => {

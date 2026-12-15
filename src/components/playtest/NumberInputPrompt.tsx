@@ -9,15 +9,18 @@ type Props = {
   /** Lets the input accept a negative value (e.g. a counter delta that removes counters).
    *  Off by default, matching cascade's mana-value use (never negative). */
   allowNegative?: boolean
+  /** Starts the box filled in (and selected, so typing replaces it) — e.g. a counter's current
+   *  value when middle-clicking it to type a new one. */
+  initialValue?: number
 }
 
 /** Floating numeric input, positioned like CardContextMenu, for prompts (e.g. cascade's X, or a
  *  bulk counter delta) where the value can be anything rather than a short fixed list of choices. */
-function NumberInputPrompt({ x, y, label, onSubmit, onClose, allowNegative }: Props) {
+function NumberInputPrompt({ x, y, label, onSubmit, onClose, allowNegative, initialValue }: Props) {
   const boxRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [pos, setPos] = useState({ x, y })
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(initialValue === undefined ? '' : String(initialValue))
 
   useLayoutEffect(() => {
     const box = boxRef.current
@@ -31,6 +34,7 @@ function NumberInputPrompt({ x, y, label, onSubmit, onClose, allowNegative }: Pr
 
   useEffect(() => {
     inputRef.current?.focus()
+    inputRef.current?.select()
   }, [])
 
   useEffect(() => {
@@ -74,6 +78,8 @@ function NumberInputPrompt({ x, y, label, onSubmit, onClose, allowNegative }: Pr
           submit()
         }}
       >
+        {/* Once the box is pre-filled the placeholder never shows, so name what's being set. */}
+        {initialValue !== undefined && <span className="number-input-prompt__label">{label}</span>}
         <input
           ref={inputRef}
           type="number"

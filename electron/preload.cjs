@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electronStorage', {
 
 contextBridge.exposeInMainWorld('electronNet', {
   fetchArchidektDeck: (deckId) => ipcRenderer.invoke('net:fetchArchidektDeck', deckId),
+  estimateCommanderBracket: (request) => ipcRenderer.invoke('net:estimateCommanderBracket', request),
   // Keep this window running at full speed in the background while in a live game.
   setBackgroundActive: (active) => ipcRenderer.invoke('net:setBackgroundActive', !!active),
 })

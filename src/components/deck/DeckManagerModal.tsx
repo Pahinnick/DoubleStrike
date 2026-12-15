@@ -5,6 +5,8 @@ import DeckManagerCommanders from './DeckManagerCommanders'
 import { getSnapshots, type CardSnapshot } from '../../storage/cardCache'
 import { colorStripeBackground, WUBRG, type Color } from '../../utils/colors'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
+import { hasBracket, useDeckBrackets, type DeckBracketState } from '../../hooks/useDeckBrackets'
+import { useProfiles } from '../../state/ProfileContext'
 import './deckManager.css'
 
 /** Union of every commander's color identity for one deck, in WUBRG order — feeds the row's color
@@ -20,6 +22,26 @@ function getDeckColorIdentity(commanderIds: string[], snapshots: Map<string, Car
   return WUBRG.filter((c) => identity.has(c))
 }
 
+/** A Commander deck's bracket (1–5), with what put it there in the hover text. */
+function BracketBadge({ state }: { state: DeckBracketState | undefined }) {
+  if (!state || state.status === 'loading') {
+    return <span className="deck-manager-row__bracket is-pending">Bracket …</span>
+  }
+  if (state.status === 'error') {
+    return (
+      <span className="deck-manager-row__bracket is-pending" title="Couldn't reach Commander Spellbook to check this deck. It'll try again next time.">
+        Bracket ?
+      </span>
+    )
+  }
+  const { bracket, name } = state.estimate
+  return (
+    <span className={`deck-manager-row__bracket deck-manager-row__bracket--b${bracket}`} title={state.description}>
+      Bracket {bracket} · {name}
+    </span>
+  )
+}
+
 type Props = {
   onClose: () => void
 }
@@ -32,6 +54,8 @@ function DeckManagerModal({ onClose }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [snapshots, setSnapshots] = useState<Map<string, CardSnapshot>>(new Map())
+  const { activeProfileId } = useProfiles()
+  const brackets = useDeckBrackets(activeProfileId, decks)
 
   // Commander art is cached locally alongside the rest of the deck's cards, so this is purely a
   // local IndexedDB lookup, not a network call — cheap enough to redo whenever the deck list changes.
@@ -116,6 +140,7 @@ function DeckManagerModal({ onClose }: Props) {
                     <span className="deck-manager-row__meta">
                       {d.format ? <span className="deck-manager-row__format">{d.format}</span> : null}
                       {d.cardCount} cards
+                      {hasBracket(d) ? <BracketBadge state={brackets.get(d.id)} /> : null}
                     </span>
                   </span>
                 </button>

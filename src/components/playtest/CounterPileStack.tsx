@@ -2,6 +2,7 @@ import type { CSSProperties, DragEvent, MouseEvent } from 'react'
 import type { CounterColor } from '../../net/protocol'
 import { swatchFor } from './counterFormat'
 import { setCounterDragData } from './dragCounterPile'
+import { useNumberEntry } from './useNumberEntry'
 
 export type CounterPileItem = {
   id: string
@@ -11,6 +12,8 @@ export type CounterPileItem = {
   /** Optional full name shown in the tooltip ahead of the click hint (e.g. "Flying") — omitted
    *  for freeform color piles, which have no inherent meaning. */
   name?: string
+  /** The pile's count, for typing a new one (middle-click). Interactive stacks only. */
+  value?: number
 }
 
 type Props = {
@@ -53,6 +56,7 @@ const SCALE_BOOST = 1.2
  *  draggable onto another of your own battlefield cards to move the whole pile there — see
  *  PlaytestView's per-card onDrop and gameReducer's MOVE_COUNTER_PILE. */
 function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, scale }: Props) {
+  const { middleClick, prompt } = useNumberEntry()
   if (items.length === 0) return null
   const interactive = !!onAdjust
 
@@ -83,7 +87,7 @@ function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, s
           style={{ '--pile-color': swatchFor(item.color) } as CSSProperties}
           title={
             interactive
-              ? `${item.name ? `${item.name} — ` : ''}Left-click: +1 · Right-click: -1 · drag onto another card to move the pile there`
+              ? `${item.name ? `${item.name} — ` : ''}Left-click: +1 · Right-click: -1 · Middle-click: type a number · drag onto another card to move the pile there`
               : undefined
           }
           draggable={interactive && !!sourceInstanceId}
@@ -95,7 +99,9 @@ function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, s
                 }
               : undefined
           }
-          onMouseDown={interactive ? stop : undefined}
+          {...(interactive && item.value !== undefined
+            ? middleClick(item.name ?? 'Counters', item.value, (next) => onAdjust!(item.id, next - item.value!))
+            : { onMouseDown: interactive ? stop : undefined })}
           onClick={
             interactive
               ? (event) => {
@@ -132,6 +138,7 @@ function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, s
           )}
         </div>
       ))}
+      {prompt}
     </div>
   )
 }

@@ -368,3 +368,86 @@
   white-space: nowrap;
   max-width: 140px;
 }
+
+/* Commander bracket box (BracketSummary.tsx). The accent climbs with the bracket and is mixed with
+   the theme's text colour so it reads on light and dark themes alike (same hues as My Decks). */
+.stats-bracket {
+  --bracket-color: var(--text-dim);
+  background-color: var(--bg-panel);
+  border-left: 3px solid var(--bracket-color);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  margin-bottom: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.stats-bracket h3 {
+  margin: 0;
+}
+
+.stats-bracket--b2 {
+  --bracket-color: color-mix(in srgb, #4caf50 55%, var(--text));
+}
+
+.stats-bracket--b3 {
+  --bracket-color: color-mix(in srgb, #e0a020 55%, var(--text));
+}
+
+.stats-bracket--b4 {
+  --bracket-color: color-mix(in srgb, #e07830 55%, var(--text));
+}
+
+.stats-bracket--b5 {
+  --bracket-color: color-mix(in srgb, #e05040 55%, var(--text));
+}
+
+.stats-bracket__verdict {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.stats-bracket__number {
+  flex-shrink: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bracket-color);
+  min-width: 1.2em;
+  text-align: center;
+}
+
+.stats-bracket__name {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.stats-bracket__blurb,
+.stats-bracket__reasons,
+.stats-bracket__note {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-dim);
+  margin: 0;
+}
+
+.stats-bracket__reasons {
+  color: var(--text);
+}
+
+.stats-bracket__group-title {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
+}
+
+.stats-bracket__group ul {
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+}

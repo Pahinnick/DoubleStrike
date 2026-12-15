@@ -1,6 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import type { ScryfallCard } from '../api/scryfallTypes'
-import { isFlippableSnapshot, toSnapshot, type CardSnapshot } from './cardCache'
+import type { RelatedCard } from '../api/scryfallTypes'
+import { isFlippableSnapshot, isGameHelperPart, isSnapshotStale, toSnapshot, type CardSnapshot } from './cardCache'
+
+function part(name: string, component: RelatedCard['component'], type_line: string): RelatedCard {
+  return { object: 'related_card', id: name, component, name, type_line, uri: `https://api.scryfall.com/cards/${name}` }
+}
+
+// Real all_parts entries, as Scryfall lists them (2026-12).
+describe('isGameHelperPart', () => {
+  it('keeps dungeons, emblems, the Ring, the Monarch, the Initiative and Day/Night', () => {
+    for (const p of [
+      part('Lost Mine of Phandelver', 'combo_piece', 'Dungeon'),
+      part('Undercity // The Initiative', 'combo_piece', 'Dungeon — Undercity // Card'),
+      part('The Ring // The Ring Tempts You', 'combo_piece', 'Emblem // Card'),
+      part('Chandra, Torch of Defiance Emblem', 'combo_piece', 'Emblem — Chandra'),
+      part('The Monarch', 'combo_piece', 'Card'),
+      part('Day // Night', 'combo_piece', 'Card // Card'),
+    ]) {
+      expect(isGameHelperPart(p), p.name).toBe(true)
+    }
+  })
+
+  it('leaves out real combo partners and set checklist cards', () => {
+    for (const p of [
+      part('Hero of Bladehold', 'combo_piece', 'Creature — Human Knight'),
+      part('Brutal Cathar // Moonrage Brute', 'combo_piece', 'Creature — Human Soldier Werewolf // Creature — Werewolf'),
+      part('Eldritch Moon Checklist', 'combo_piece', 'Card'),
+      part('Soldier', 'token', 'Token Creature — Soldier'),
+    ]) {
+      expect(isGameHelperPart(p), p.name).toBe(false)
+    }
+  })
+})
 
 function makeSnapshot(overrides: Partial<CardSnapshot>): CardSnapshot {
   return {
@@ -95,5 +127,12 @@ describe('toSnapshot', () => {
     const snapshot = toSnapshot(card)
     expect(snapshot.cmc).toBe(0)
     expect(snapshot.type_line).toBe('')
+  })
+})
+
+describe('isSnapshotStale', () => {
+  it('refreshes a snapshot saved before helper cards were kept, however new', () => {
+    expect(isSnapshotStale(makeSnapshot({}))).toBe(true)
+    expect(isSnapshotStale(makeSnapshot({ relatedPartsVersion: 2 }))).toBe(false)
   })
 })

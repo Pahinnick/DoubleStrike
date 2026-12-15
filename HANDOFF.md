@@ -160,6 +160,48 @@ after the last tile, 400 px early) raises the limit while that row is visible �
 out by the commander colour filter tops itself up with no scrolling. A sort other than "Best
 match" loads the whole pool, since the cheapest card could be anywhere in it.
 
+### Dungeons, the Ring, emblems in the token picker (2026-12)
+
+Scryfall's `all_parts` lists the game's helper cards as `combo_piece`, the same label it gives a
+card's real combo partners. That covers dungeons, the Initiative's Undercity, planeswalker emblems,
+"The Ring // The Ring Tempts You", The Monarch, and Day // Night. As a result, the token picker
+and import both dropped these cards. `isGameHelperPart` in `storage/cardCache.ts` picks them out
+by type line: Dungeon or Emblem, or a bare "Card" that isn't a set checklist. `toSnapshot` now
+keeps them in `related_tokens`. `RELATED_PARTS_VERSION` (now 2) marks every snapshot saved before
+this change as stale, so existing decks re-fetch their card data once and pick up these cards
+straight away.
+
+### Commander bracket in My Decks (2026-12)
+
+Each Commander deck in **My Decks** shows a "Bracket N · Name" badge. Hovering it lists what put
+the deck there. `hooks/useDeckBrackets.ts` sends each deck's names to Commander Spellbook's
+`/estimate-bracket` (`api/commanderSpellbook.ts`), one deck at a time. Spellbook supplies mass land
+denial, extra turns and combos. Game Changers come from the official list in
+`engine/gameChangers.ts`, not from Spellbook's flag, so the app follows a list change on the day
+it's announced. That file also holds each card's category; Permanent Fast Mana matters for brackets
+3 and 4. When Wizards changes the list, update that file and `GAME_CHANGERS_AS_OF`.
+`engine/deckBracket.ts` applies the Dec 14, 2026 rules:
+
+- 2 Battlecruiser: nothing restricted.
+- 3 Clash: 1–3 Game Changers, none of them fast mana.
+- 4 High-Power: 4–6 Game Changers, 1–3 fast mana, a two-card combo, or two or more extra-turn
+  cards or an extra-turn combo.
+- 5 Unlimited: mass land denial, 7+ Game Changers, or 4+ fast mana.
+
+Bracket 1 Exhibition can't be told apart from 2 by the cards alone, so the badge is the
+lowest bracket allowed, and the tooltip says so. Results are cached per decklist in
+`mtgdb-deck-brackets` and re-checked after 30 days.
+
+The open deck also gets a **Bracket** box in the Stats panel (`components/stats/BracketSummary.tsx`,
+`useOpenDeckBracket`). It lists the Game Changers, two-card combos, mass land denial and extra
+turns it found. It reuses the same cache, so My Decks and Stats agree. After an edit it waits 1.5 s
+before looking the deck up again, so adding several cards in a row only sends one request.
+
+**CORS trap:** Spellbook only allows `localhost` origins, and the packaged app runs on
+`127.0.0.1`. So in Electron the POST goes through the main process (`net:estimateCommanderBracket`
+in `electron/net.cjs`, with names and quantities re-validated). Plain browser dev fetches directly,
+and the CSP `connect-src` allows `backend.commanderspellbook.com`.
+
 ### Export → Tabletop Simulator (TTS) compatibility
 
 **Multi-format export, `engine/deckExport.ts`.** `ExportDeckModal.tsx` has a Format dropdown

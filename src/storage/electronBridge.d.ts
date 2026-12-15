@@ -22,6 +22,12 @@ export type ElectronStorageBridge = {
 export type ElectronNetBridge = {
   /** Fetches https://archidekt.com/api/decks/{deckId}/ from the main process (bypasses CORS). */
   fetchArchidektDeck(deckId: string): Promise<unknown>
+  /** POSTs a decklist to Commander Spellbook's /estimate-bracket from the main process (its CORS
+   *  rules don't allow the installed app's origin). Optional: absent in builds from before it existed. */
+  estimateCommanderBracket?(request: {
+    commanders: string[]
+    main: { name: string; quantity: number }[]
+  }): Promise<unknown>
   /** Stops (true) or restores (false) Chromium's background throttling of this window — see
    *  src/net/keepActive.ts. Optional: absent in builds from before it existed. */
   setBackgroundActive?(active: boolean): Promise<void>

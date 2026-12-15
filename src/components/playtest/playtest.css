@@ -1359,6 +1359,13 @@
   gap: 0.4rem;
 }
 
+/* Names the counter being set when the box opens pre-filled (middle-click, see useNumberEntry). */
+.number-input-prompt__label {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .number-input-prompt input {
   width: 4rem;
   padding: 0.3em 0.5em;

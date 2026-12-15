@@ -39,6 +39,7 @@ import type { ManaColorKey } from '../../utils/colors'
 import CommanderChip from './CommanderChip'
 import ManaPool from './ManaPool'
 import { SEAT_COLORS } from './podLayout'
+import { useNumberEntry } from './useNumberEntry'
 
 export type CommanderSource = { seat: Seat; name: string; damage: number }
 export type CommanderInfo = { scryfallId: string; name: string; snapshot: CardSnapshot | undefined }
@@ -124,6 +125,7 @@ function HealthBar({ life, startingLife = DEFAULT_STARTING_LIFE, onChange }: Hea
   const band = life <= 0 ? 'critical' : life <= reference * 0.25 ? 'low' : life <= reference * 0.5 ? 'mid' : 'full'
   const className = `playtest__health-bar playtest__health-bar--${band}`
   const label = `Life ${life}`
+  const { middleClick, prompt } = useNumberEntry()
 
   if (!onChange) {
     return (
@@ -140,17 +142,21 @@ function HealthBar({ life, startingLife = DEFAULT_STARTING_LIFE, onChange }: Hea
   }
 
   return (
-    <button
-      type="button"
-      className={className}
-      onClick={() => onChange!(1)}
-      onContextMenu={handleContextMenu}
-      title="Life: left-click +1, right-click -1"
-      aria-label={label}
-    >
-      <div className="playtest__health-bar-fill" style={{ width: `${fillPct}%` }} />
-      <span className="playtest__health-bar-value">{life}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className={className}
+        onClick={() => onChange!(1)}
+        onContextMenu={handleContextMenu}
+        {...middleClick('Life', life, (next) => onChange!(next - life), true)}
+        title="Life: left-click +1, right-click -1, middle-click to type a number"
+        aria-label={label}
+      >
+        <div className="playtest__health-bar-fill" style={{ width: `${fillPct}%` }} />
+        <span className="playtest__health-bar-value">{life}</span>
+      </button>
+      {prompt}
+    </>
   )
 }
 
@@ -190,6 +196,7 @@ function StatPill({ variant, label, fullLabel, value, lethal, color, dot, onChan
   // overrides below win on specificity regardless of what this sets --pill-color to.
   const style = color ? ({ '--pill-color': color } as CSSProperties) : undefined
   const title = fullLabel ?? label
+  const { middleClick, prompt } = useNumberEntry()
 
   const inner = (
     <>
@@ -210,17 +217,21 @@ function StatPill({ variant, label, fullLabel, value, lethal, color, dot, onChan
     onChange!(-1)
   }
   return (
-    <button
-      type="button"
-      className={className}
-      style={style}
-      onClick={() => onChange!(1)}
-      onContextMenu={handleContextMenu}
-      title={`${title}: left-click +1, right-click -1`}
-      aria-label={`${title} ${value}`}
-    >
-      {inner}
-    </button>
+    <>
+      <button
+        type="button"
+        className={className}
+        style={style}
+        onClick={() => onChange!(1)}
+        onContextMenu={handleContextMenu}
+        {...middleClick(title, value, (next) => onChange!(next - value))}
+        title={`${title}: left-click +1, right-click -1, middle-click to type a number`}
+        aria-label={`${title} ${value}`}
+      >
+        {inner}
+      </button>
+      {prompt}
+    </>
   )
 }
 

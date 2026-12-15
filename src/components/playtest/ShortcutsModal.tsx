@@ -26,6 +26,7 @@ const KEYBOARD_SHORTCUTS: Shortcut[] = [
 ]
 
 const MOUSE_SHORTCUTS: Shortcut[] = [
+  { keys: 'Middle-click a counter', description: 'Type its number in directly: card counters, power/toughness, life, poison, commander damage, floating mana' },
   { keys: 'Alt + scroll over a card', description: 'Resize the hover-preview popup' },
   { keys: 'Alt + click empty battlefield', description: 'Ping that spot for everyone in the pod' },
   { keys: 'Alt + click a card', description: 'Flash-highlight that card for everyone in the pod' },

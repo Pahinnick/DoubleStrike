@@ -5,6 +5,25 @@ import { cardSnapshotsStore } from './db'
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 
+/** Bumped whenever toSnapshot starts keeping something new from `all_parts`, so snapshots saved
+ *  before then are re-fetched straight away instead of whenever their week runs out.
+ *  2: dungeons, emblems, the Ring, the Monarch, the Initiative and Day/Night (isGameHelperPart). */
+export const RELATED_PARTS_VERSION = 2
+
+/**
+ * Scryfall lists the game's helper cards as plain "combo pieces" in `all_parts`, the same as a
+ * card's actual combo partners, so they need picking out by type: dungeons (venture, the
+ * Initiative's Undercity), emblems (a planeswalker's, and "The Ring" for the Ring tempting you),
+ * and the type-less "Card" helpers — The Monarch, Day // Night. Set checklist cards are "Card" too
+ * and are left out.
+ */
+export function isGameHelperPart(part: RelatedCard): boolean {
+  if (part.component !== 'combo_piece') return false
+  const faces = part.type_line.split(' // ').map((t) => t.trim())
+  if (faces.some((t) => t.startsWith('Dungeon') || t.startsWith('Emblem'))) return true
+  return faces.every((t) => t === 'Card') && !/checklist/i.test(part.name)
+}
+
 export type CardSnapshot = {
   id: string
   oracle_id: string
@@ -27,6 +46,9 @@ export type CardSnapshot = {
    *  slot" reference. Optional/omitted when the card makes none; also absent on snapshots cached
    *  before this field existed, until they're refreshed (like `layout`). */
   related_tokens?: RelatedCard[]
+  /** Which version of the related_tokens rules this snapshot was saved under (RELATED_PARTS_VERSION);
+   *  absent means 1, from before helper cards were kept. */
+  relatedPartsVersion?: number
   legalities: Record<string, LegalityStatus>
   prices?: CardPrices
   cachedAt: string
@@ -50,7 +72,10 @@ export function toSnapshot(card: ScryfallCard): CardSnapshot {
     image_uris: card.image_uris,
     card_faces: card.card_faces,
     layout: card.layout,
-    related_tokens: card.all_parts?.filter((part) => part.component === 'token' || part.component === 'meld_result'),
+    related_tokens: card.all_parts?.filter(
+      (part) => part.component === 'token' || part.component === 'meld_result' || isGameHelperPart(part),
+    ),
+    relatedPartsVersion: RELATED_PARTS_VERSION,
     legalities: card.legalities,
     prices: card.prices,
     cachedAt: new Date().toISOString(),
@@ -72,6 +97,7 @@ export function isFlippableSnapshot(snapshot: CardSnapshot): boolean {
 }
 
 export function isSnapshotStale(snapshot: CardSnapshot): boolean {
+  if ((snapshot.relatedPartsVersion ?? 1) < RELATED_PARTS_VERSION) return true
   return Date.now() - new Date(snapshot.cachedAt).getTime() > STALE_AFTER_MS
 }
 
