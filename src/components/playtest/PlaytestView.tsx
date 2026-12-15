@@ -49,13 +49,8 @@ import {
 } from '../../utils/multiplayerEntryBridge'
 import { playCue, setSessionMuted } from '../../utils/sound'
 import ActionsTray, { type TrayAction } from './ActionsTray'
-import BattlefieldEmberAura from './BattlefieldEmberAura'
-import BattlefieldLavaGround from './BattlefieldLavaGround'
-import BattlefieldLeyLines from './BattlefieldLeyLines'
-import BattlefieldNeonGlow from './BattlefieldNeonGlow'
+import { isLandCard } from '../../engine/cardTypes'
 import BattlefieldParticles, { type BattlefieldParticlesHandle } from './BattlefieldParticles'
-import BattlefieldRunicCircle from './BattlefieldRunicCircle'
-import BattlefieldTriangleGrid from './BattlefieldTriangleGrid'
 import CardContextMenu, { type ContextMenuAction } from '../shared/CardContextMenu'
 import ConfirmModal from '../shared/ConfirmModal'
 import { useTutorialContext } from '../shared/TutorialContext'
@@ -83,6 +78,8 @@ import ReactionsTray from './ReactionsTray'
 import RollLog, { type RollLogEntry } from './RollLog'
 import SeatOverlay from './SeatOverlay'
 import SettingsModal from '../settings/SettingsModal'
+import BattlefieldSkinLayer from './BattlefieldSkinLayer'
+import PlaymatGallery from './PlaymatGallery'
 import ShortcutsModal from './ShortcutsModal'
 import TableRadio from './TableRadio'
 import TokenPickerModal from './TokenPickerModal'
@@ -700,7 +697,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // that deliberately does NOT persist: muting for one distracting game shouldn't silently
   // change the permanent volume preference. Cleanup un-mutes on exit so leaving Playtest can't
   // leave sound.ts stuck muted for the search/deck-list screens.
-  const { goldfishStatsDefault, handDrawSide, boardCardStyle, handCardStyle, autoSortHand, setAutoSortHand } = useProfileSettings()
+  const { goldfishStatsDefault, handDrawSide, boardCardStyle, handCardStyle, autoSortHand, setAutoSortHand, parallaxStrength } = useProfileSettings()
   const boardChips = boardCardStyle === 'chip' ? 'portrait' : boardCardStyle === 'chip-wide' ? 'landscape' : undefined
   // Landscape chips swap the battlefield footprint to CARD_H_PX × CARD_W_PX (the same box a tapped
   // card already turns into), and every drop/clamp/mirror/overlap calculation below follows it.
@@ -1144,6 +1141,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const [deckManagerOpen, setDeckManagerOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [playmatGalleryOpen, setPlaymatGalleryOpen] = useState(false)
   // How many bottom-of-library cards to show; null means the viewer is closed. Unlike the Tutor
   // view (viewerZone === 'library'), closing this never shuffles — it's meant as a repeatable
   // "play from the bottom" capability, not a one-shot search effect.
@@ -1676,7 +1674,18 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // one layer at the table's own origin (0,0), identical to the pre-multiplayer-aware behavior.
   // A plain derived value like `battlefield`/`opponentBoards` themselves above, not useMemo'd,
   // since its own inputs are already fresh references every render.
-  type SkinLayer = { key: string; origin: { x: number; y: number }; skin: BattlefieldSkin; points: { x: number; y: number; tapped: boolean }[] }
+  // `mana`/`turnStartKey` feed the playmats that react to the game (painted mats): that seat's
+  // public floating pool, and a value that changes when *my* turn starts (own seat only).
+  type SkinLayer = {
+    key: string
+    /** Whose board this layer is (its owner, not wherever their cards may have been moved to). */
+    seat: Seat
+    origin: { x: number; y: number }
+    skin: BattlefieldSkin
+    points: { x: number; y: number; tapped: boolean }[]
+    mana?: PublicBoard['floatingMana']
+    turnStartKey: string | null
+  }
   // A card's shader point belongs with whichever quadrant it's actually SHOWING in right now
   // (atSeat, when someone's relocated it elsewhere), not with whichever board's array it lives
   // in — otherwise a relocated card leaves a ghost point glowing on its home quadrant forever
@@ -1697,25 +1706,49 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     ? [
         {
           key: `skin-${mySeatResolved}`,
+          seat: mySeatResolved,
           origin: myOrigin,
           skin: battlefieldSkin,
           points: pointsForSeat(mySeatResolved),
+          mana: state.floatingMana,
+          turnStartKey: activeSeat === mySeatResolved ? `${podTurn}` : null,
         },
         ...opponentBoards.map((board) => ({
           key: `skin-${board.seat}`,
+          seat: board.seat,
           origin: seatOrigin(board.seat, CANVAS_W, CANVAS_H),
           skin: normalizeBattlefieldSkin(board.battlefieldSkin),
           points: pointsForSeat(board.seat),
+          mana: board.floatingMana,
+          turnStartKey: null,
         })),
       ]
     : [
         {
           key: 'skin-solo',
+          seat: mySeatResolved,
           origin: { x: 0, y: 0 },
           skin: battlefieldSkin,
           points: battlefield.map((c) => ({ x: (c.x ?? 0) + cardW / 2, y: (c.y ?? 0) + cardH / 2, tapped: !!c.tapped })),
+          mana: state.floatingMana,
+          turnStartKey: `${state.turn}`,
         },
       ]
+  /** Per WUBRG color, how many lands that seat has out that can make it — a painted playmat
+   *  glows a color when this goes up (a land played). Face-down cards are unknown and never count. */
+  const landManaForSeat = (seat: Seat): Partial<Record<string, number>> => {
+    const ids =
+      seat === mySeatResolved
+        ? battlefield.filter((c) => !c.faceDown).map((c) => c.scryfallId)
+        : (opponentBoards.find((b) => b.seat === seat)?.battlefield ?? []).map((c) => c.scryfallId)
+    const counts: Partial<Record<string, number>> = {}
+    for (const id of ids) {
+      const snap = snapshotFor(id)
+      if (!snap || !isLandCard(snap)) continue
+      for (const color of new Set(snap.produced_mana ?? [])) counts[color] = (counts[color] ?? 0) + 1
+    }
+    return counts
+  }
 
   // Newly-landed cards (played, tokened, given) get a brief pop/glow so the eye is
   // drawn to them. Each id's removal timer is independent of React's render cycle
@@ -3597,11 +3630,8 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         )}
         <button
           type="button"
-          onClick={() => {
-            const idx = BATTLEFIELD_SKINS.findIndex((s) => s.id === battlefieldSkin)
-            setBattlefieldSkin(BATTLEFIELD_SKINS[(idx + 1) % BATTLEFIELD_SKINS.length].id)
-          }}
-          title={`Playmat skin: ${BATTLEFIELD_SKINS.find((s) => s.id === battlefieldSkin)?.label} — click to try the next one (${BATTLEFIELD_SKINS.map((s) => s.label).join(', ')})`}
+          onClick={() => setPlaymatGalleryOpen(true)}
+          title={`Playmat skin: ${BATTLEFIELD_SKINS.find((s) => s.id === battlefieldSkin)?.label} — click to browse all playmats`}
         >
           {BATTLEFIELD_SKINS.find((s) => s.id === battlefieldSkin)?.emoji}
         </button>
@@ -3686,37 +3716,27 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
               // that local CANVAS_W×CANVAS_H frame too, same "reflect the box, reflect what's
               // inside it" split used for battlefield cards below.
               const points = viewRotated ? layer.points.map((p) => ({ ...p, x: CANVAS_W - p.x, y: CANVAS_H - p.y })) : layer.points
-              if (layer.skin === 'triangles') {
-                return <BattlefieldTriangleGrid key={layer.key} width={CANVAS_W} height={CANVAS_H} glowPoints={points} style={style} />
+              // How far this mat's center is from the middle of the window, in mat pixels: painted mats lean
+              // their layers by a share of it (see BattlefieldPaintedMat).
+              const offCenter = {
+                x: (camera.x + (layerOrigin.x + CANVAS_W / 2) * camera.zoom - window.innerWidth / 2) / camera.zoom,
+                y: (camera.y + (layerOrigin.y + CANVAS_H / 2) * camera.zoom - window.innerHeight / 2) / camera.zoom,
               }
-              if (layer.skin === 'neonGlow') {
-                return <BattlefieldNeonGlow key={layer.key} width={CANVAS_W} height={CANVAS_H} glowPoints={points} style={style} />
-              }
-              if (layer.skin === 'leyLines') {
-                return <BattlefieldLeyLines key={layer.key} width={CANVAS_W} height={CANVAS_H} glowPoints={points} style={style} />
-              }
-              if (layer.skin === 'runicCircle') {
-                return <BattlefieldRunicCircle key={layer.key} width={CANVAS_W} height={CANVAS_H} glowPoints={points} style={style} />
-              }
-              if (layer.skin === 'emberAura') {
-                return (
-                  <Fragment key={layer.key}>
-                    <BattlefieldLavaGround width={CANVAS_W} height={CANVAS_H} style={style} />
-                    <BattlefieldEmberAura width={CANVAS_W} height={CANVAS_H} glowPoints={points} style={style} />
-                  </Fragment>
-                )
-              }
-              if (layer.skin === 'prism') {
-                return (
-                  <div
-                    key={layer.key}
-                    className="playtest__skin-fx playtest__skin-fx--prism"
-                    style={{ ...style, width: CANVAS_W, height: CANVAS_H }}
-                    aria-hidden="true"
-                  />
-                )
-              }
-              return null
+              return (
+                <BattlefieldSkinLayer
+                  key={`${layer.key}-${layer.skin}`}
+                  skin={layer.skin}
+                  width={CANVAS_W}
+                  height={CANVAS_H}
+                  points={points}
+                  offCenter={offCenter}
+                  mana={layer.mana}
+                  landMana={landManaForSeat(layer.seat)}
+                  turnStartKey={layer.turnStartKey}
+                  parallax={parallaxStrength}
+                  style={style}
+                />
+              )
             })}
             {/* Seat quadrant frames (own seat highlighted), plus each seat's name centered just
                 outside its own quadrant — an at-a-glance "whose section is whose, and whose turn
@@ -4680,6 +4700,17 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       {deckManagerOpen && <DeckManagerModal onClose={() => setDeckManagerOpen(false)} />}
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      {playmatGalleryOpen && (
+        <PlaymatGallery
+          current={battlefieldSkin}
+          parallax={parallaxStrength}
+          onPick={(skin) => {
+            setBattlefieldSkin(skin)
+            setPlaymatGalleryOpen(false)
+          }}
+          onClose={() => setPlaymatGalleryOpen(false)}
+        />
+      )}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </div>
   )

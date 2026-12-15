@@ -96,6 +96,9 @@ export type ProfileSettings = {
    *  behavior. Turning it off still fetches and displays cards normally for the current session;
    *  it just skips writing them to disk, so nothing carries over to the next launch. */
   cardCacheEnabled?: boolean
+  /** How far the painted playmats' layers shift against each other as the table pans (parallax), as a multiple
+   *  of the original amount: 0 turns it off, 2 (default) is double, 3 the most. */
+  parallaxStrength?: number
 }
 
 export type Profile = {

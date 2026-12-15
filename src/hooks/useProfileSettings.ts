@@ -5,6 +5,10 @@ import { setCardCachePersistence } from '../storage/cardCache'
 import { setSoundVolume as applySoundVolume } from '../utils/sound'
 import { isTheme, LEGACY_THEME_KEY, type Theme } from './useTheme'
 
+/** Painted-playmat parallax, as a multiple of the original amount (see ProfileSettings.parallaxStrength). */
+export const DEFAULT_PARALLAX = 2
+export const MAX_PARALLAX = 3
+
 export type HoverPreviewMode = 'always' | 'alt'
 export type BoardCardStyle = 'card' | 'chip' | 'chip-wide'
 export type HandCardStyle = 'card' | 'chip'
@@ -20,6 +24,7 @@ export type ResolvedSettings = {
   handCardStyle: HandCardStyle
   deckCardStyle: HandCardStyle
   autoSortHand: boolean
+  parallaxStrength: number
 }
 
 /** Resolves the active profile's settings (with defaults for anything unset), applies the theme
@@ -61,6 +66,7 @@ export function useProfileSettings() {
   const handCardStyle: HandCardStyle = stored?.handCardStyle === 'chip' ? 'chip' : 'card'
   const deckCardStyle: HandCardStyle = stored?.deckCardStyle === 'chip' ? 'chip' : 'card'
   const autoSortHand = stored?.autoSortHand ?? false
+  const parallaxStrength = Math.max(0, Math.min(MAX_PARALLAX, stored?.parallaxStrength ?? DEFAULT_PARALLAX))
   const boardCardStyle: BoardCardStyle = stored?.boardCardStyle === 'chip' || stored?.boardCardStyle === 'chip-wide' ? stored.boardCardStyle : 'card'
 
   useEffect(() => {
@@ -85,6 +91,7 @@ export function useProfileSettings() {
     handCardStyle,
     deckCardStyle,
     autoSortHand,
+    parallaxStrength,
     setTheme: (next: Theme) => updateSettings({ theme: next }),
     setHoverPreviewMode: (next: HoverPreviewMode) => updateSettings({ hoverPreviewMode: next }),
     setSoundVolume: (next: number) => updateSettings({ soundVolume: next }),
@@ -95,5 +102,6 @@ export function useProfileSettings() {
     setHandCardStyle: (next: HandCardStyle) => updateSettings({ handCardStyle: next }),
     setDeckCardStyle: (next: HandCardStyle) => updateSettings({ deckCardStyle: next }),
     setAutoSortHand: (next: boolean) => updateSettings({ autoSortHand: next }),
+    setParallaxStrength: (next: number) => updateSettings({ parallaxStrength: next }),
   }
 }
