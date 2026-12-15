@@ -8,6 +8,19 @@ export type BattlefieldSkin =
   | 'leyLines'
   | 'runicCircle'
   | 'emberAura'
+  | 'twilightValley'
+  | 'koiPond'
+  | 'aridMesa'
+  | 'steamVents'
+  | 'crystalCave'
+  | 'skyIslands'
+  | 'jungleRuins'
+  | 'crystalWaterfall'
+  | 'mistyRidges'
+  | 'ringedMoon'
+  | 'castleValley'
+  | 'glacier'
+  | 'towerHills'
 
 export const BATTLEFIELD_SKINS: { id: BattlefieldSkin; label: string; emoji: string }[] = [
   { id: 'felt', label: 'Off', emoji: '⬛' },
@@ -17,6 +30,19 @@ export const BATTLEFIELD_SKINS: { id: BattlefieldSkin; label: string; emoji: str
   { id: 'leyLines', label: 'Ley Lines', emoji: '🕸️' },
   { id: 'runicCircle', label: 'Runic Circle', emoji: '🔮' },
   { id: 'emberAura', label: 'Ember Aura', emoji: '🔥' },
+  { id: 'twilightValley', label: 'Twilight Valley', emoji: '🏞️' },
+  { id: 'koiPond', label: 'Koi Pond', emoji: '🎏' },
+  { id: 'aridMesa', label: 'Arid Mesa', emoji: '🏜️' },
+  { id: 'steamVents', label: 'Steam Vents', emoji: '♨️' },
+  { id: 'crystalCave', label: 'Crystal Cave', emoji: '💎' },
+  { id: 'skyIslands', label: 'Sky Islands', emoji: '☁️' },
+  { id: 'jungleRuins', label: 'Jungle Ruins', emoji: '🌿' },
+  { id: 'crystalWaterfall', label: 'Crystal Waterfall', emoji: '❄️' },
+  { id: 'mistyRidges', label: 'Misty Ridges', emoji: '⛰️' },
+  { id: 'ringedMoon', label: 'Ringed Moon', emoji: '🪐' },
+  { id: 'castleValley', label: 'Castle Valley', emoji: '🏰' },
+  { id: 'glacier', label: 'Glacier', emoji: '🧊' },
+  { id: 'towerHills', label: 'Tower Hills', emoji: '🌄' },
 ]
 
 const SKIN_KEY = 'mtgdb:battlefieldSkin'

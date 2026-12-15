@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { resetInMemoryCardCache } from '../../api/scryfall'
 import { resetCardSnapshotSession } from '../../hooks/useCardSnapshots'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
-import { useProfileSettings } from '../../hooks/useProfileSettings'
+import { MAX_PARALLAX, useProfileSettings } from '../../hooks/useProfileSettings'
 import { notifyInfo } from '../../notifications'
 import { clearCardCache } from '../../storage/cardCache'
 import ShortcutsModal from '../playtest/ShortcutsModal'
@@ -35,6 +35,8 @@ function SettingsModal({ onClose }: Props) {
     setHandCardStyle,
     deckCardStyle,
     setDeckCardStyle,
+    parallaxStrength,
+    setParallaxStrength,
   } = useProfileSettings()
   const tutorial = useTutorialContext()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -89,6 +91,25 @@ function SettingsModal({ onClose }: Props) {
           </label>
           <p className="settings-modal__hint">
             Hover/tap/draw/shuffle cues everywhere in the app, not the table radio — that has its own volume slider in the radio panel.
+          </p>
+        </section>
+
+        <section className="settings-modal__section">
+          <h3>Playmat depth</h3>
+          <label className="settings-modal__slider-row">
+            <span>Parallax</span>
+            <input
+              type="range"
+              min={0}
+              max={MAX_PARALLAX * 100}
+              step={25}
+              value={Math.round(parallaxStrength * 100)}
+              onChange={(event) => setParallaxStrength(Number(event.target.value) / 100)}
+            />
+            <span className="settings-modal__slider-value">{parallaxStrength === 0 ? 'Off' : `${parallaxStrength}×`}</span>
+          </label>
+          <p className="settings-modal__hint">
+            How much the painted playmats' layers shift against each other as you pan the table. Off keeps them flat.
           </p>
         </section>
 

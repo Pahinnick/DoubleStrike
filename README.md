@@ -102,7 +102,12 @@ Source code is released under the [MIT License](LICENSE).
 That license covers this repository's code only. It grants no rights to Magic:
 The Gathering intellectual property — card names, rules text, mana symbols, and
 card art belong to Wizards of the Coast. Card images are served by Scryfall and
-are not redistributed by this project.
+are not redistributed by this project, except for these playtest playmat skins,
+which are adapted from card art and ship with the app under the Fan Content
+Policy (the MIT license does not cover them):
+
+- **Arid Mesa** — art by Raymond Swanland (*Arid Mesa*, Zendikar)
+- **Steam Vents** — art by Piotr Dura (*Steam Vents*, Unfinity)
 
 ## Fan Content notice
 
