@@ -237,6 +237,8 @@ export type PeerConnectionOptions = {
    *  the other Playtest window under the same playerId, which the host only accepts with the key
    *  that playerId first arrived with (see HelloMessage.key). */
   joinKey?: string
+  /** Join only to watch: never take a seat, even an open one (see HelloMessage.watch). */
+  watch?: boolean
 }
 
 export class PeerConnection {
@@ -338,6 +340,7 @@ export class PeerConnection {
    *  default) refuses anyone who can't be seated. Used by draft match rooms, so a drafter can
    *  head to an opponent's table while it's still mid-match. */
   private readonly maxSpectators: number
+  private readonly watch: boolean
   /** Order the host hands out free seats in (see nextFreeSeat). */
   private readonly seatOrder: readonly Seat[]
   /** Draft rooms: once the draft starts, packs are dealt to specific seats, so nobody may move. */
@@ -349,6 +352,7 @@ export class PeerConnection {
     this.local = local
     this.maxPlayers = options.maxPlayers ?? MAX_PLAYERS
     this.maxSpectators = options.maxSpectators ?? 0
+    this.watch = options.watch ?? false
     this.seatOrder = options.seatOrder ?? SEAT_JOIN_ORDER
     this.joinKey = options.joinKey ?? newJoinKey()
   }
@@ -605,7 +609,7 @@ export class PeerConnection {
         const reclaimable = preferred !== undefined && !occupied.includes(preferred) ? preferred : null
         // Once a draft has started, packs belong to specific seats: only someone returning to
         // their own seat gets in — a newcomer would just take an empty seat nobody dealt to.
-        const seat = reclaimable ?? (this.seatsLocked ? null : nextFreeSeat(occupied, this.seatOrder))
+        const seat = msg.watch ? null : reclaimable ?? (this.seatsLocked ? null : nextFreeSeat(occupied, this.seatOrder))
         // Every seat taken: a room that allows it keeps them in, seatless, until one opens.
         if (seat === null && (this.seatsLocked || this.maxSpectators === 0)) {
           conn.close()
@@ -1045,6 +1049,7 @@ export class PeerConnection {
             key: this.joinKey,
             name: this.local.name,
             deckFormat: this.local.deckFormat,
+            ...(this.watch ? { watch: true } : {}),
           })
           // A link that fails mid-session usually dies without a clean 'close' (the very case
           // that used to strand a guest); treat it as a drop and start reconnecting.

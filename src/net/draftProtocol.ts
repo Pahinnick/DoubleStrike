@@ -82,7 +82,16 @@ export type DraftMatchState = 'building' | 'waiting' | 'playing'
 /** `room`: the game-table room code this player is in (waiting/playing), so anyone picking them
  *  joins that same room — taking the open seat, or waiting in the room for one if both are taken
  *  — instead of both having to move to a fresh room for the pair. Absent while building. */
-export type DraftMatchStatus = { state: DraftMatchState; opponentSeat: Seat | null; room?: string }
+export type DraftMatchStatus = {
+  state: DraftMatchState
+  opponentSeat: Seat | null
+  room?: string
+  /** The match room this player is watching, while not at a table themself. Kept beside `state`
+   *  (which stays 'building') rather than as a new state, so an older version still reads it. */
+  watching?: string
+  /** The match room whose next open seat this player has asked for ("Play next"). */
+  next?: string
+}
 
 /** Guest/host -> host: "this is what I'm doing now" — after the draft, so everyone can see who's
  *  free, who's waiting for them at the table, and who's mid-match. */
@@ -107,6 +116,8 @@ export type DraftMessage =
   | DraftMatchStatusMessage
   | DraftMatchesMessage
 
+const MAX_WRAPPER_ART = 24
+
 export type DraftParseResult = { ok: true; msg: DraftMessage } | { ok: false; reason: 'malformed' }
 
 function isDraftSource(v: unknown): v is DraftSource {
@@ -121,7 +132,12 @@ function isDraftSource(v: unknown): v is DraftSource {
 function isDraftConfigPayload(v: unknown): v is DraftConfigPayload {
   if (typeof v !== 'object' || v === null) return false
   const c = v as Record<string, unknown>
-  return isDraftSource(c.source) && isFiniteNumber(c.packSize) && isFiniteNumber(c.packsPerPlayer)
+  return (
+    isDraftSource(c.source) &&
+    isFiniteNumber(c.packSize) &&
+    isFiniteNumber(c.packsPerPlayer) &&
+    (c.wrapperArt === undefined || isBoundedArray(c.wrapperArt, MAX_WRAPPER_ART, isNonEmptyString))
+  )
 }
 
 function isSeatKeyedMap(v: unknown, isValue: (value: unknown) => boolean): boolean {
@@ -140,7 +156,7 @@ function isMatchStatus(v: unknown): boolean {
   return (
     (s.state === 'building' || s.state === 'waiting' || s.state === 'playing') &&
     (s.opponentSeat === null || isSeat(s.opponentSeat)) &&
-    (s.room === undefined || (isString(s.room) && isValidRoomCode(s.room)))
+    [s.room, s.watching, s.next].every((room) => room === undefined || (isString(room) && isValidRoomCode(room)))
   )
 }
 

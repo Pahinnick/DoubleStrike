@@ -146,6 +146,17 @@ export async function autocompleteCardNames(query: string, signal?: AbortSignal)
   return result.data
 }
 
+/** The card Scryfall thinks a misspelled name means ("Moonrise Clerc" → Moonrise Cleric), or null
+ *  when nothing is close enough or the name could be several cards. */
+export async function getCardByFuzzyName(name: string): Promise<ScryfallCard | null> {
+  try {
+    return await scryfallFetch<ScryfallCard>(`${API_BASE}/cards/named?fuzzy=${encodeURIComponent(name.trim())}`)
+  } catch (err) {
+    if (err instanceof ScryfallApiError && err.status === 404) return null
+    throw err
+  }
+}
+
 // Every catalog that can contribute a word to a type-line clause: the high-level card types,
 // the supertypes (Legendary, Snow, etc.), and every card type's own subtype list. Fetched once
 // per session and merged into one flat, deduped vocabulary for the type-line autocomplete.

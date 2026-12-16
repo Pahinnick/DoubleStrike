@@ -57,6 +57,11 @@
 .playtest__deck-name {
   font-weight: 600;
   font-size: 0.95rem;
+  /* A long name (draft decks carry their set's) shouldn't push the buttons onto a second row. */
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- Top bar grouping (restyle 2026-12-13; walk back from the play-screen backup). Groups sit

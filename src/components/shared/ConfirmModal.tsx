@@ -6,11 +6,14 @@ type Props = {
   title: string
   message: string
   confirmLabel?: string
+  cancelLabel?: string
+  /** Nothing is lost by saying yes, so the button isn't the red warning one. */
+  harmless?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
 
-function ConfirmModal({ title, message, confirmLabel = 'Delete', onConfirm, onCancel }: Props) {
+function ConfirmModal({ title, message, confirmLabel = 'Delete', cancelLabel = 'Cancel', harmless = false, onConfirm, onCancel }: Props) {
   useEscapeToClose(onCancel)
   // Nested inside the modal it's confirming a delete from — stop the click here so it
   // doesn't also bubble up and dismiss that parent overlay.
@@ -26,9 +29,9 @@ function ConfirmModal({ title, message, confirmLabel = 'Delete', onConfirm, onCa
         <p>{message}</p>
         <div className="confirm-modal__actions">
           <button type="button" onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </button>
-          <button type="button" className="confirm-modal__confirm" onClick={onConfirm}>
+          <button type="button" className={harmless ? 'confirm-modal__yes' : 'confirm-modal__confirm'} onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>

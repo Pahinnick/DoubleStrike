@@ -56,6 +56,8 @@ export type CardSnapshot = {
    *  fields existed until they're refreshed. */
   power?: string
   toughness?: string
+  /** Scryfall's rarity word. Absent on snapshots cached before this field existed. */
+  rarity?: string
   legalities: Record<string, LegalityStatus>
   prices?: CardPrices
   cachedAt: string
@@ -91,6 +93,7 @@ export function toSnapshot(card: ScryfallCard): CardSnapshot {
     artist: card.artist ?? card.card_faces?.[0]?.artist,
     power: card.power ?? card.card_faces?.[0]?.power,
     toughness: card.toughness ?? card.card_faces?.[0]?.toughness,
+    rarity: card.rarity,
     legalities: card.legalities,
     prices: card.prices,
     cachedAt: new Date().toISOString(),

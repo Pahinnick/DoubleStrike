@@ -23,7 +23,7 @@ function CardHoverPreview() {
   const height = PREVIEW_HEIGHT * previewScale
   const name = (hover.face === 'back' ? hover.card.card_faces?.[1]?.name : undefined) ?? hover.card.name
   const { point, counters } = hover
-  const overflowsRight = point.x + GAP + width > window.innerWidth
+  const overflowsRight = hover.pinLeft || point.x + GAP + width > window.innerWidth
   const left = overflowsRight ? point.x - GAP - width : point.x + GAP
   const top = Math.min(Math.max(8, point.y - height / 3), window.innerHeight - height - 8)
   // Same edge-anchored stacks (and the same playtest.css positioning) as the battlefield card

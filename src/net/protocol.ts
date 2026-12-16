@@ -206,6 +206,9 @@ export type HelloMessage = {
   key: string
   name: string
   deckFormat: string
+  /** "I'm only here to watch": the host lets them in without a seat even if one is open. Draft
+   *  match rooms only (see PeerConnection's `maxSpectators`); an older host ignores it. */
+  watch?: boolean
 }
 /** Host → newly-joined guest: "you are `playerId`, seated at `seat`." `seat: null` — you're in
  *  the room but every seat is taken (a draft match room lets people wait for one: see
@@ -566,7 +569,7 @@ export function parseMessage(raw: unknown): ParseResult {
 
   switch (m.type) {
     case 'HELLO':
-      if (isNonEmptyString(m.playerId) && isNonEmptyString(m.key) && isString(m.name) && isString(m.deckFormat)) {
+      if (isNonEmptyString(m.playerId) && isNonEmptyString(m.key) && isString(m.name) && isString(m.deckFormat) && (m.watch === undefined || typeof m.watch === 'boolean')) {
         return { ok: true, msg: obj as HelloMessage }
       }
       return { ok: false, reason: 'malformed' }

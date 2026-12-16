@@ -179,6 +179,8 @@ export type TableGame = {
    *  at a table (you take the open seat, or wait in the room for one), else a fresh room for the
    *  pair. Read at call time, so it reflects everyone's latest match status. */
   roomFor: (opponentSeat: Seat) => string
+  /** Names of the drafters watching a match room. Watchers see both boards, so players are told. */
+  watchersOf: (room: string) => string[]
 }
 
 /** A draft match room: two seats facing each other, plus room for other drafters to wait in
@@ -627,6 +629,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     connectToMatchRoom(tableGame.roomFor(seat))
   }
   const atDraftMatch = tableGame !== null
+  const watchers = tableGame && matchRoom ? tableGame.watchersOf(matchRoom) : []
   // In the room but both seats are taken: watching, until a seat opens and we take it.
   const waitingForSeat = atDraftMatch && mpStatus === 'connected' && mySeat === null
   // Whoever actually sits across from us — which may not be who we came for: someone else can
@@ -3495,7 +3498,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     <div className="playtest" aria-label="Playtest" style={{ '--game-card-width': `${cardW}px`, '--zone-dock-right': `${zoneDock.right}px`, '--zone-dock-top': `${zoneDock.top}px`, '--zone-dock-bottom': `${zoneDock.bottom}px` } as CSSProperties}>
       <div className="playtest__topbar">
         <div className="playtest__topbar-group playtest__topbar-info">
-        <span className="playtest__deck-name">{deck.name}</span>
+        <span className="playtest__deck-name" title={deck.name}>{deck.name}</span>
         {/* Two different numbers, so both are labelled rather than one bare "Turn N": your own
             turn count (what NEXT_TURN advances, meaningful solo) and — in a pod — the table's
             shared round, which is the one everybody agrees on. See TurnPassMessage.turn. */}
@@ -3514,6 +3517,11 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           <span key={activeSeat} className="playtest__active-turn-badge" style={{ '--seat-color': SEAT_COLORS[activeSeat] } as CSSProperties}>
             <span className="playtest__seat-color-dot" />
             {activeSeat === mySeatResolved ? 'Your Turn' : `${seatNameBySeat.get(activeSeat) ?? `Seat ${activeSeat + 1}`}'s Turn`}
+          </span>
+        )}
+        {watchers.length > 0 && (
+          <span className="playtest__turn" title={`Watching: ${watchers.join(', ')}. They see the table, not your hand.`}>
+            {watchers.length === 1 ? `${watchers[0]} is watching` : `${watchers.length} watching`}
           </span>
         )}
         </div>

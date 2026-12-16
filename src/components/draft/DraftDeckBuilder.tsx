@@ -12,65 +12,52 @@ import { useDeck } from '../../state/DeckContext'
 import { useDeckList } from '../../state/DeckListContext'
 import type { DeckCard } from '../../state/types'
 import { saveSnapshots, type CardSnapshot } from '../../storage/cardCache'
-import { COLOR_NAMES, WUBRG, type Color } from '../../utils/colors'
+import { WUBRG, type Color } from '../../utils/colors'
+import { SEAT_COLORS } from '../playtest/podLayout'
+import ColorBars from './ColorBars'
 import DraftCardTile from './DraftCardTile'
-import './draft.css'
+import { cardColors, COLOR_GROUPS, countColors, frontType, isCreature, isLand } from './draftCards'
+import DraftShell, { DraftGroup, DraftPane, StatTile, StatusNote } from './DraftShell'
 
 type Props = {
+  /** Behind the tables or a match. Still mounted, as this owns the drafted deck. */
+  hidden: boolean
   /** Every card this player drafted, as draft card keys (foil copies marked). */
   pool: string[]
   config: DraftConfig | null
-  /** Who sits across from you at your table — your 1v1 opponent — if anyone. */
-  opponentName: string | null
-  /** True when that opponent is a dev-mode bot — it drafts, but can't play a match. */
-  opponentIsBot: boolean
-  /** Whether anyone else in the draft (not a bot) could play a match at the table. */
-  hasOtherPlayers: boolean
-  tableNumber: number | null
   /** Everyone else from the draft who can play, and what they're doing right now. */
   matches: DraftMatchEntry[]
-  /** Head to the game table: whoever's waiting for you, else your tablemate, else on your own. */
-  onGoToTable: () => void
-  /** Head to the game table to play this particular player. */
+  /** The main button. `needsDeck`: not until the deck has enough cards. */
+  primary: { label: string; run: () => void; needsDeck: boolean }
+  onDeckTotal: (total: number) => void
+  /** Head to the game table to play this player. */
   onPlay: (seat: Seat) => void
-  /** True once the player has been to the table and come back: the next match is theirs to
-   *  choose, so the Matches panel becomes the main "pick a seat" choice instead of a side list. */
-  choosingNext: boolean
+  onWatch: (room: string) => void
+  onTables: () => void
+  onLeave: () => void
 }
 
-/** One row of the Matches panel. `played`: you've already had a match against them. `busy`: they're
- *  mid-match with someone else — picking them joins their table to wait for a seat. */
+/** One player in the Matches list, with what can be done about them: `join` (they're waiting for
+ *  you), `sit` (they're at a table with a free seat), `watch` (mid-match), or `play` (open a table
+ *  and wait for them). */
 export type DraftMatchEntry = {
   seat: Seat
   name: string
   activity: string
-  waitingForMe: boolean
   away: boolean
+  /** You've already sat down against them. */
   played: boolean
-  busy: boolean
+  action: 'join' | 'sit' | 'watch' | 'play'
+  /** The match room to watch. */
+  room: string | null
 }
+
+const ACTION_LABELS: Record<DraftMatchEntry['action'], string> = { join: 'Join', sit: 'Sit down', watch: 'Watch', play: 'Play' }
 
 type ColorFilter = Color | 'multi' | 'colorless'
 type TypeFilter = 'all' | 'creatures' | 'spells' | 'lands'
 
-const COLOR_FILTERS: { id: ColorFilter; label: string }[] = [
-  ...WUBRG.map((color) => ({ id: color as ColorFilter, label: COLOR_NAMES[color] })),
-  { id: 'multi', label: 'Multicolor' },
-  { id: 'colorless', label: 'Colorless' },
-]
-
-function cardColors(snapshot: CardSnapshot | undefined): string[] {
-  if (!snapshot) return []
-  return snapshot.colors.length > 0 ? snapshot.colors : (snapshot.card_faces?.[0] as { colors?: string[] } | undefined)?.colors ?? []
-}
-
-function frontType(snapshot: CardSnapshot | undefined): string {
-  return snapshot?.card_faces?.[0]?.type_line ?? snapshot?.type_line ?? ''
-}
-
-function isLandCard(snapshot: CardSnapshot | undefined): boolean {
-  return frontType(snapshot).includes('Land')
-}
+const COLOR_FILTERS = COLOR_GROUPS.filter((group): group is Extract<(typeof COLOR_GROUPS)[number], { id: ColorFilter }> => group.id !== 'land')
 
 function matchesColor(snapshot: CardSnapshot | undefined, filter: ColorFilter): boolean {
   const colors = cardColors(snapshot)
@@ -122,13 +109,9 @@ async function resolveBasicLands(setCode: string | undefined): Promise<{ ids: Re
  * deck (format "limited", every pick in the sideboard) so nothing is lost even if the app closes —
  * this screen then edits that deck: click a card in your pool to put it in your deck and back again,
  * add free basic lands (or let it suggest them from your colors), and watch the 40-card minimum.
- * When it reaches 40 cards, "Go to the game table" takes the player straight into their 1v1 match
- * (see DraftView). The deck also stays in "My Decks" afterwards.
+ * The header's main button then goes to a match (see DraftView). The deck also stays in "My Decks".
  */
-function DraftDeckBuilder({ pool, config, opponentName, opponentIsBot, hasOtherPlayers, tableNumber, matches, onGoToTable, onPlay, choosingNext }: Props) {
-  const waitingForMe = matches.find((m) => m.waitingForMe) ?? null
-  // Back from a match with others to play: pick the next opponent's seat (no default opponent).
-  const choosing = choosingNext && matches.length > 0
+function DraftDeckBuilder({ hidden, pool, config, matches, primary, onDeckTotal, onPlay, onWatch, onTables, onLeave }: Props) {
   const { deck, dispatch } = useDeck()
   const { createDeck } = useDeckList()
   const { cardCacheEnabled } = useProfileSettings()
@@ -205,19 +188,21 @@ function DraftDeckBuilder({ pool, config, opponentName, opponentIsBot, hasOtherP
   }
 
   const spellsInDeck = mainCards.filter((c) => !basicIdSet.has(c.scryfallId))
-  const nonbasicLandCount = spellsInDeck.filter((c) => isLandCard(art.snapshotFor(c.scryfallId))).reduce((sum, c) => sum + c.quantity, 0)
+  const nonbasicLandCount = spellsInDeck.filter((c) => isLand(art.snapshotFor(c.scryfallId))).reduce((sum, c) => sum + c.quantity, 0)
   const basicTotal = WUBRG.reduce((sum, color) => sum + basicCount(color), 0)
   const deckTotal = mainCards.reduce((sum, c) => sum + c.quantity, 0)
   const landTotal = basicTotal + nonbasicLandCount
   const creatureCount = spellsInDeck
-    .filter((c) => frontType(art.snapshotFor(c.scryfallId)).includes('Creature'))
+    .filter((c) => isCreature(art.snapshotFor(c.scryfallId)))
     .reduce((sum, c) => sum + c.quantity, 0)
+
+  useEffect(() => onDeckTotal(deckTotal), [deckTotal, onDeckTotal])
 
   function suggestLands() {
     const costs: string[] = []
     for (const card of spellsInDeck) {
       const snapshot = art.snapshotFor(card.scryfallId)
-      if (!snapshot || isLandCard(snapshot)) continue
+      if (!snapshot || isLand(snapshot)) continue
       for (let i = 0; i < card.quantity; i++) costs.push(snapshot.mana_cost)
     }
     const counts = suggestBasicLands(costs, basicLandSlots(nonbasicLandCount))
@@ -228,7 +213,7 @@ function DraftDeckBuilder({ pool, config, opponentName, opponentIsBot, hasOtherP
   for (const column of [...CURVE_COLUMNS, 'Lands'] as CurveColumn[]) columns.set(column, [])
   for (const card of spellsInDeck) {
     const snapshot = art.snapshotFor(card.scryfallId)
-    columns.get(curveColumnOf(snapshot?.cmc ?? 0, isLandCard(snapshot)))?.push(card)
+    columns.get(curveColumnOf(snapshot?.cmc ?? 0, isLand(snapshot)))?.push(card)
   }
   for (const list of columns.values()) {
     list.sort((a, b) => (art.snapshotFor(a.scryfallId)?.name ?? '').localeCompare(art.snapshotFor(b.scryfallId)?.name ?? ''))
@@ -245,210 +230,187 @@ function DraftDeckBuilder({ pool, config, opponentName, opponentIsBot, hasOtherP
       return (sa?.cmc ?? 0) - (sb?.cmc ?? 0) || (sa?.name ?? '').localeCompare(sb?.name ?? '')
     })
   const poolTotal = poolCards.reduce((sum, c) => sum + c.quantity, 0)
-  const deckReady = deckTotal >= LIMITED_MIN_DECK_SIZE
+  const short = LIMITED_MIN_DECK_SIZE - deckTotal
+  const deckReady = short <= 0
+  const colors = countColors(spellsInDeck.map((c) => ({ card: art.snapshotFor(c.scryfallId), quantity: c.quantity })))
+  const countOf = (cards: DeckCard[]) => cards.reduce((sum, c) => sum + c.quantity, 0)
+  const cardWord = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
 
-  if (saveError) {
-    return (
-      <div className="draft-builder">
-        <p className="search-status search-status--error">{saveError}</p>
-      </div>
-    )
+  const frame = {
+    hidden,
+    step: 3 as const,
+    title: `Draft · ${config?.source.name ?? 'Deck'}`,
+    actions: (
+      <button type="button" onClick={onLeave}>
+        Leave draft
+      </button>
+    ),
   }
-  if (!editing) {
+
+  if (saveError || !editing) {
     return (
-      <div className="draft-builder">
-        <p className="draft-lobby__muted">{draftDeckId ? 'This draft deck is no longer the open deck.' : 'Saving your picks as a deck…'}</p>
-      </div>
+      <DraftShell {...frame}>
+        <DraftPane label="Build your deck">
+          <h2>Build your deck</h2>
+          {saveError ? (
+            <p className="search-status search-status--error" role="alert">
+              {saveError}
+            </p>
+          ) : (
+            <p className="draft-dim">{draftDeckId ? 'This draft deck is no longer the open deck.' : 'Saving your picks as a deck…'}</p>
+          )}
+        </DraftPane>
+      </DraftShell>
     )
   }
 
   return (
-    <div className="draft-builder">
-      <header className="draft-builder__bar">
-        <div className="draft-builder__title">
-          <h2>Build your deck</h2>
-          <p className="draft-lobby__muted">
-            {choosing
-              ? 'Change your deck if you like, then pick a seat below for your next match.'
-              : opponentName && tableNumber !== null
-                ? `Table ${tableNumber} — your 1v1 opponent is ${opponentName}.`
-                : 'Nobody sat at your table, so you have no 1v1 opponent this time.'}{' '}
-            Saved automatically to My Decks as “{deck.name}”.
-          </p>
-        </div>
-        <div className={`draft-builder__count ${deckReady ? 'is-ready' : ''}`}>
-          <strong>
-            {deckTotal}/{LIMITED_MIN_DECK_SIZE}
-          </strong>
-          <span>
-            {landTotal} lands · {creatureCount} creatures
-          </span>
-        </div>
-        {choosing ? (
-          <div className="draft-builder__actions">
-            {waitingForMe && (
-              <button type="button" className="draft-lobby__primary draft-builder__go" onClick={() => onPlay(waitingForMe.seat)} disabled={!deckReady}>
-                Join {waitingForMe.name}'s match
-              </button>
-            )}
-            <span className="draft-builder__go-hint">
-              {!deckReady
-                ? `Add ${LIMITED_MIN_DECK_SIZE - deckTotal} more card${LIMITED_MIN_DECK_SIZE - deckTotal === 1 ? '' : 's'} to play.`
-                : waitingForMe
-                  ? `${waitingForMe.name} is waiting for you — or pick another seat below.`
-                  : 'Pick a seat below to sit down against that player.'}
-            </span>
-          </div>
-        ) : (
-        <div className="draft-builder__actions">
-          <button type="button" className="draft-lobby__primary draft-builder__go" onClick={onGoToTable} disabled={!deckReady}>
-            {waitingForMe
-              ? `Join ${waitingForMe.name}'s match`
-              : opponentName && !opponentIsBot
-                ? `Go to the game table vs ${opponentName}`
-                : 'Go to the game table'}
-          </button>
-          <span className="draft-builder__go-hint">
-            {!deckReady
-              ? `Add ${LIMITED_MIN_DECK_SIZE - deckTotal} more card${LIMITED_MIN_DECK_SIZE - deckTotal === 1 ? '' : 's'} to play.`
-              : waitingForMe
-                ? `${waitingForMe.name} is waiting for you at the table.`
-                : opponentName && !opponentIsBot
-                ? `You'll meet ${opponentName} at the table — whoever gets there first waits for the other.`
-                : !hasOtherPlayers
-                  ? opponentIsBot
-                    ? `${opponentName} is a bot and can't play a match — you'll be at the table on your own.`
-                    : "You're the only player in this draft — you'll be at the table on your own."
-                  : opponentIsBot
-                    ? `${opponentName} is a bot — at the table you can pick anyone else from the draft to play.`
-                    : 'Nobody sat at your table — at the game table you can pick anyone from the draft to play.'}
-          </span>
-        </div>
-        )}
-      </header>
-
-      {matches.length > 0 && (
-        <section className={`draft-matches${choosing ? ' is-choosing' : ''}`} aria-label={choosing ? 'Choose your next opponent' : 'Matches'}>
-          <span className="draft-builder__section-label">{choosing ? 'Choose your next opponent — pick a seat' : 'Matches — pick who to play next'}</span>
-          <ul className="draft-matches__list">
-            {matches.map((m) => (
-              <li key={m.seat} className={['draft-matches__row', m.waitingForMe && 'is-waiting', m.away && 'is-away'].filter(Boolean).join(' ')}>
-                <span className="draft-matches__name">
-                  {choosing ? (
-                    <>
-                      Seat {m.seat + 1} <span className="draft-matches__seat">· {m.name}</span>
-                    </>
-                  ) : (
-                    <>
-                      {m.name} <span className="draft-matches__seat">· Seat {m.seat + 1}</span>
-                    </>
-                  )}
-                  {m.played && <span className="draft-matches__played">Played</span>}
-                </span>
-                <span className="draft-matches__activity">{m.activity}</span>
-                <button
-                  type="button"
-                  className={m.waitingForMe || choosing ? 'draft-lobby__primary' : undefined}
-                  onClick={() => onPlay(m.seat)}
-                  disabled={!deckReady || m.away}
-                  title={!deckReady ? `Your deck needs ${LIMITED_MIN_DECK_SIZE} cards first.` : undefined}
-                >
-                  {m.waitingForMe ? 'Join' : m.busy ? 'Wait at their table' : choosing ? (m.played ? 'Rematch' : 'Sit down') : 'Play'}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="draft-builder__lands" aria-label="Basic lands">
-        <span className="draft-builder__section-label">Basic lands (free)</span>
-        {WUBRG.map((color) => (
-          <div key={color} className="draft-basic">
-            <span className={`draft-basic__pip draft-basic__pip--${color.toLowerCase()}`} aria-hidden="true" />
-            <span className="draft-basic__name">{BASIC_LAND_NAMES[color]}</span>
-            <button type="button" aria-label={`Remove a ${BASIC_LAND_NAMES[color]}`} onClick={() => setBasicCount(color, basicCount(color) - 1)} disabled={!basicIds || basicCount(color) === 0}>
-              −
-            </button>
-            <span className="draft-basic__count">{basicCount(color)}</span>
-            <button type="button" aria-label={`Add a ${BASIC_LAND_NAMES[color]}`} onClick={() => setBasicCount(color, basicCount(color) + 1)} disabled={!basicIds}>
-              +
-            </button>
-          </div>
-        ))}
-        <button type="button" onClick={suggestLands} disabled={!basicIds || spellsInDeck.length === 0} title="Fill up to 17 lands, split by the colored mana symbols in your deck">
-          Suggest lands
+    <DraftShell
+      {...frame}
+      primary={
+        <button type="button" className="app-header__primary" onClick={primary.run} disabled={primary.needsDeck && !deckReady}>
+          {primary.label}
         </button>
-      </section>
+      }
+    >
+      <DraftPane label="Build your deck">
+        <div className="draft-pane__head">
+          <h2>Build your deck</h2>
+          <p className="draft-dim">Saved to My Decks as you go, as “{deck.name}”.</p>
+        </div>
 
-      <section className="draft-builder__deck" aria-label="Your deck">
-        <span className="draft-builder__section-label">Deck — click a card to send it back to your pool</span>
-        <div className="draft-curve">
-          {[...columns.entries()].map(([column, cards]) => (
-            <div key={column} className="draft-curve__column">
-              <span className="draft-curve__head">
-                {column === 'Lands' ? 'Lands' : `MV ${column}`} · {cards.reduce((sum, c) => sum + c.quantity, 0)}
-              </span>
-              <div className="draft-curve__stack">
-                {cards.map((card) => (
+        <DraftGroup id="lands" title="Basic lands" count={`${basicTotal} free`}>
+          <div className="draft-lands">
+            {WUBRG.map((color) => (
+              <div key={color} className="draft-row draft-basic">
+                <span className="draft-dot" style={{ backgroundColor: `var(--color-${color.toLowerCase()})` }} aria-hidden="true" />
+                <span>{BASIC_LAND_NAMES[color]}</span>
+                <button type="button" aria-label={`Remove a ${BASIC_LAND_NAMES[color]}`} onClick={() => setBasicCount(color, basicCount(color) - 1)} disabled={!basicIds || basicCount(color) === 0}>
+                  −
+                </button>
+                <strong>{basicCount(color)}</strong>
+                <button type="button" aria-label={`Add a ${BASIC_LAND_NAMES[color]}`} onClick={() => setBasicCount(color, basicCount(color) + 1)} disabled={!basicIds}>
+                  +
+                </button>
+              </div>
+            ))}
+            <button type="button" onClick={suggestLands} disabled={!basicIds || spellsInDeck.length === 0} title="Fill up to 17 lands, split by the colored mana symbols in your deck">
+              Suggest lands
+            </button>
+          </div>
+        </DraftGroup>
+
+        <DraftGroup id="deck" title="Deck" count={cardWord(countOf(spellsInDeck))}>
+          <p className="draft-dim">Columns show what each card costs to cast. Click a card to send it back to your pool.</p>
+          <div className="draft-curve">
+            {[...columns.entries()].map(([column, cards]) => (
+              <div key={column} className="draft-curve__column" role="group" aria-label={column === 'Lands' ? 'Lands' : `Costs ${column} mana`}>
+                <div className="draft-curve__head">
+                  <span className={column === 'Lands' ? 'draft-curve__lands' : 'draft-curve__cost'}>{column}</span>
+                  <small>{cardWord(countOf(cards))}</small>
+                </div>
+                {cards.length === 0 && <div className="draft-curve__none">No cards</div>}
+                <div className="draft-curve__stack">
+                  {cards.map((card) => (
+                    <DraftCardTile
+                      key={`${card.scryfallId}-main`}
+                      cardKey={keyOf(card)}
+                      art={art}
+                      size="normal"
+                      verb="Remove"
+                      badge={card.quantity > 1 ? `×${card.quantity}` : undefined}
+                      onClick={() => move(card, 'sideboard')}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </DraftGroup>
+
+        <DraftGroup id="build-pool" title="Pool" count={cardWord(poolTotal)}>
+          <p className="draft-dim">Click a card to add it to your deck.</p>
+          <div className="draft-filters">
+            {COLOR_FILTERS.map((f) => (
+              <button key={f.id} type="button" aria-pressed={colorFilter === f.id} onClick={() => setColorFilter((prev) => (prev === f.id ? null : f.id))}>
+                <span className="draft-dot" style={{ backgroundColor: f.swatch }} aria-hidden="true" />
+                {f.name}
+              </button>
+            ))}
+            <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)} aria-label="Card type">
+              <option value="all">All types</option>
+              <option value="creatures">Creatures</option>
+              <option value="spells">Non-creature spells</option>
+              <option value="lands">Lands</option>
+            </select>
+          </div>
+          {visiblePool.length === 0 ? (
+            <p className="draft-dim">{poolTotal === 0 ? 'Every card you drafted is in your deck.' : 'No pool cards match these filters.'}</p>
+          ) : (
+            <ul className="draft-pool-grid">
+              {visiblePool.map((card) => (
+                <li key={`${card.scryfallId}-pool`}>
                   <DraftCardTile
-                    key={`${card.scryfallId}-main`}
                     cardKey={keyOf(card)}
                     art={art}
                     size="normal"
+                    verb="Add"
                     badge={card.quantity > 1 ? `×${card.quantity}` : undefined}
-                    onClick={() => move(card, 'sideboard')}
-                    className="draft-curve__card"
+                    onClick={() => move(card, 'mainboard')}
                   />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
+                </li>
+              ))}
+            </ul>
+          )}
+        </DraftGroup>
+      </DraftPane>
 
-      <section className="draft-builder__pool" aria-label="Your pool">
-        <div className="draft-builder__pool-head">
-          <span className="draft-builder__section-label">Pool — {poolTotal} cards · click to add to your deck</span>
-          <div className="draft-filter" role="group" aria-label="Filter by color">
-            {COLOR_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                className={`draft-filter__chip draft-filter__chip--${f.id.toLowerCase()} ${colorFilter === f.id ? 'is-active' : ''}`}
-                aria-pressed={colorFilter === f.id}
-                onClick={() => setColorFilter((prev) => (prev === f.id ? null : f.id))}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)} aria-label="Filter by card type">
-            <option value="all">All types</option>
-            <option value="creatures">Creatures</option>
-            <option value="spells">Non-creature spells</option>
-            <option value="lands">Lands</option>
-          </select>
+      <DraftPane label="Stats" side="right">
+        <h2>Stats</h2>
+        <StatusNote tone={deckReady ? 'good' : 'bad'}>{deckReady ? 'Ready to play.' : `Add ${short} more ${short === 1 ? 'card' : 'cards'} to play.`}</StatusNote>
+        <div className="draft-tiles">
+          <StatTile label="Cards" value={`${deckTotal} / ${LIMITED_MIN_DECK_SIZE}`} />
+          <StatTile label="Lands" value={landTotal} />
+          <StatTile label="Creatures" value={creatureCount} />
         </div>
-        {visiblePool.length === 0 ? (
-          <p className="draft-lobby__muted">{poolTotal === 0 ? 'Every card you drafted is in your deck.' : 'No pool cards match these filters.'}</p>
-        ) : (
-          <ul className="draft-builder__pool-grid">
-            {visiblePool.map((card) => (
-              <li key={`${card.scryfallId}-pool`}>
-                <DraftCardTile
-                  cardKey={keyOf(card)}
-                  art={art}
-                  size="normal"
-                  badge={card.quantity > 1 ? `×${card.quantity}` : undefined}
-                  onClick={() => move(card, 'mainboard')}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+        <DraftGroup id="matches" title="Matches" count={`${matches.length} ${matches.length === 1 ? 'player' : 'players'}`}>
+          {matches.length === 0 && <p className="draft-dim">There's nobody else to play in this draft. You can still try your deck at the table on your own.</p>}
+          {matches.length > 0 && (
+            <>
+              <ul className="draft-list">
+                {matches.map((m) => (
+                  <li key={m.seat} className={['draft-player', m.action === 'join' && 'is-waiting', m.away && 'is-away'].filter(Boolean).join(' ')}>
+                    <span className="draft-dot" style={{ backgroundColor: SEAT_COLORS[m.seat] }} aria-hidden="true" />
+                    <span className="draft-row__name">
+                      <strong>{m.name}</strong>
+                      <small>
+                        {m.activity}
+                        {m.played ? ' · Played' : ''}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      className="draft-small"
+                      aria-label={`${ACTION_LABELS[m.action]}: ${m.name}`}
+                      disabled={m.away || (m.action !== 'watch' && !deckReady)}
+                      onClick={() => (m.action === 'watch' && m.room ? onWatch(m.room) : onPlay(m.seat))}
+                    >
+                      {ACTION_LABELS[m.action]}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" className="draft-small" onClick={onTables}>
+                See all tables
+              </button>
+            </>
+          )}
+        </DraftGroup>
+        <DraftGroup id="deck-colors" title="Colors" count={Object.values(colors).filter((n) => n > 0).length}>
+          <ColorBars counts={colors} />
+        </DraftGroup>
+      </DraftPane>
+    </DraftShell>
   )
 }
 

@@ -46,6 +46,20 @@ describe('draft message serialization round-trips', () => {
 })
 
 describe('draft message validation', () => {
+  it('keeps which match someone is watching or waiting for, but not a bad room code', () => {
+    const status = (extra: object) => JSON.stringify({ type: 'DRAFT_MATCH_STATUS', v: PROTOCOL_VERSION, status: { state: 'building', opponentSeat: null, ...extra } })
+    expect(deserialize(status({ watching: 'ABC234', next: 'ABC234' }))).toMatchObject({ status: { watching: 'ABC234', next: 'ABC234' } })
+    expect(deserialize(status({ watching: 'nope' }))).toBeNull()
+  })
+
+  it('accepts wrapper creatures in a DRAFT_CONFIG, within reason', () => {
+    const config = (wrapperArt: unknown) =>
+      JSON.stringify({ type: 'DRAFT_CONFIG', v: PROTOCOL_VERSION, config: { source: { kind: 'cube', cubeId: 'c', name: 'Mine' }, packSize: 15, packsPerPlayer: 3, wrapperArt } })
+    expect(deserialize(config(['a', 'b']))).not.toBeNull()
+    expect(deserialize(config(Array.from({ length: 25 }, (_, i) => `card-${i}`)))).toBeNull()
+    expect(deserialize(config('a'))).toBeNull()
+  })
+
   it('rejects a DRAFT_PACK missing toPlayerId', () => {
     const raw = JSON.stringify({ type: 'DRAFT_PACK', v: PROTOCOL_VERSION, packId: 'p', round: 0, cards: [] })
     expect(deserialize(raw)).toBeNull()

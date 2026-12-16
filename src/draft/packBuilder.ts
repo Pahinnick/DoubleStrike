@@ -50,6 +50,17 @@ export function cubeCardsNeeded(config: PackBuilderConfig): number {
   return config.packsPerPlayer * config.seats.length * config.packSize
 }
 
+/** What's wrong with drafting a cube of `have` cards this way, or null if it's big enough. */
+export function cubeSizeProblem(name: string, have: number, config: PackBuilderConfig): string | null {
+  const needed = cubeCardsNeeded(config)
+  if (have >= needed) return null
+  const who =
+    config.seats.length === 1
+      ? `a solo draft needs ${needed}, since the packs you're passed come from the cube too`
+      : `${config.seats.length} players need ${needed}`
+  return `${name} has ${have} cards, but ${who}. Use fewer packs, smaller packs or a bigger cube.`
+}
+
 /** Removes cards at random until `size` remain — the cards other drafters would have taken. */
 function trimTo(cards: readonly string[], size: number, random: () => number): string[] {
   const kept = [...cards]

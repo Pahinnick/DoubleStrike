@@ -41,3 +41,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## packCreatures.json
+
+Well-known creatures for each draftable set, hand-picked, by set code. When a draft starts, a few are
+drawn at random for the pictures on the sealed packs (`packArt.ts`). Only names are kept here; the
+art and the artist's name come from Scryfall like any other card image.
+
+To change a set's creatures, edit its list. Use the front face's name of a creature that can be opened
+in that set's boosters: anything else is skipped. Four or more names keep the packs varied; with fewer,
+the set's best-known legendary and rare creatures fill in, as they do for a set with no list.

@@ -17,6 +17,9 @@ type HoverState = {
    *  card's own shine, forwarded rather than recomputed since the preview has pointer-events:none). */
   foil?: FoilKind
   foilPoint?: { x: number; y: number }
+  /** Put the preview to the left of `point` whatever the room on the right: for a list down the
+   *  right-hand side, where it should sit beside the rows rather than on top of them. */
+  pinLeft?: boolean
 } | null
 
 export const PREVIEW_SCALE_MIN = 0.6

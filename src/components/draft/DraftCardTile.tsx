@@ -14,6 +14,8 @@ type Props = {
   /** Small corner label, e.g. a copy count in the deck builder. */
   badge?: string
   className?: string
+  /** What clicking does, for screen readers: "Pick", "Add". */
+  verb?: string
 }
 
 const PLACEHOLDER: TaggableCard = { id: '', oracle_id: '', name: '' }
@@ -21,7 +23,7 @@ const PLACEHOLDER: TaggableCard = { id: '', oracle_id: '', name: '' }
 /** One card in a draft pack, pool or the post-draft builder: its art (with automatic retry — see
  *  useDraftCardArt), a foil shine when the copy was opened foil, and the shared hover preview. While
  *  art is unavailable it shows the card's name, or "Loading…" until even that has arrived. */
-function DraftCardTile({ cardKey, art, size, onClick, disabled, badge, className }: Props) {
+function DraftCardTile({ cardKey, art, size, onClick, disabled, badge, className, verb }: Props) {
   const { scryfallId, foil } = parseDraftCardKey(cardKey)
   const snapshot = art.snapshotFor(scryfallId)
   const image = art.imageFor(scryfallId, size)
@@ -35,7 +37,7 @@ function DraftCardTile({ cardKey, art, size, onClick, disabled, badge, className
       onClick={onClick}
       disabled={disabled}
       title={foil ? `${name} (foil)` : name}
-      aria-label={foil ? `${name}, foil` : name}
+      aria-label={`${verb ? `${verb} ` : ''}${name}${foil ? ', foil' : ''}`}
       {...(snapshot ? hoverHandlers : {})}
     >
       {image ? (

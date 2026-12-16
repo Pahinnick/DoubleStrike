@@ -179,12 +179,13 @@ function AppShell() {
   // practice this is now a rare fallback — see the precon-seeding effect just below, which fills
   // an empty deck before the tour ever gets this far.
   useEffect(() => {
-    if (!tutorial.currentStep || isPlaytestWindow) return
+    // Started from Help inside a draft, the tour waits until the draft is closed.
+    if (!tutorial.currentStep || isPlaytestWindow || draftOpen) return
     setPlaytestOpen(tutorial.currentStep.view === 'playtest' && deck.cards.length > 0)
     if (tutorial.currentStep.view !== 'editor') return
     if (tutorial.currentStep.searchExpanded !== undefined) setSearchExpanded(tutorial.currentStep.searchExpanded)
     if (tutorial.currentStep.statsExpanded !== undefined) setStatsExpanded(tutorial.currentStep.statsExpanded)
-  }, [tutorial.currentStep, isPlaytestWindow, deck.cards.length])
+  }, [tutorial.currentStep, isPlaytestWindow, draftOpen, deck.cards.length])
 
   // Seeds a small precon (see loadTutorialPreconDeck) the moment the tour starts on a genuinely
   // empty deck — without it the Playtest section would have nothing to goldfish, and adding a
@@ -202,13 +203,13 @@ function AppShell() {
       preconLoadAttemptRef.current += 1
       return
     }
-    if (tutorial.stepIndex !== 0 || deck.cards.length > 0 || isPlaytestWindow) return
+    if (tutorial.stepIndex !== 0 || deck.cards.length > 0 || isPlaytestWindow || draftOpen) return
     const attempt = ++preconLoadAttemptRef.current
     resolveTutorialPreconDeck().then((resolved) => {
       if (preconLoadAttemptRef.current !== attempt) return
       void applyTutorialPreconDeck(deckDispatch, resolved)
     })
-  }, [tutorial.currentStep, tutorial.stepIndex, deck.cards.length, deckDispatch, isPlaytestWindow])
+  }, [tutorial.currentStep, tutorial.stepIndex, deck.cards.length, deckDispatch, isPlaytestWindow, draftOpen])
 
   if (isPlaytestWindow) {
     // There's no deck editor in this window to go back to, so leaving a game shows a wallpaper

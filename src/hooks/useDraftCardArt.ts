@@ -51,6 +51,7 @@ export function useDraftCardArt(scryfallIds: readonly string[]): DraftCardArt {
   const [, setImageVersion] = useState(0)
   const checkingRef = useRef(false)
   const cacheReadRef = useRef<Set<string>>(new Set())
+  const rarityAskedRef = useRef<Set<string>>(new Set())
 
   const idsKey = [...new Set(scryfallIds)].sort().join(',')
   const idsRef = useRef<string[]>([])
@@ -83,7 +84,11 @@ export function useDraftCardArt(scryfallIds: readonly string[]): DraftCardArt {
       const needed = ids.filter((id) => {
         if (broken.has(id)) return true
         const snapshot = snapshotsRef.current.get(id)
-        return !snapshot || getSnapshotImage(snapshot) === undefined
+        if (!snapshot || getSnapshotImage(snapshot) === undefined) return true
+        // Saved before rarity was kept, and opening a pack needs it: worth one more look.
+        if (snapshot.rarity !== undefined || rarityAskedRef.current.has(id)) return false
+        rarityAskedRef.current.add(id)
+        return true
       })
       if (needed.length === 0) return
       const cards = await getCardsByIdentifiers(

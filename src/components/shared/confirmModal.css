@@ -22,3 +22,9 @@
 .confirm-modal__confirm:hover {
   border-color: #ff8080;
 }
+
+.confirm-modal__yes {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: #fff;
+}

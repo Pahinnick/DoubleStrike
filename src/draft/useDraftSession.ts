@@ -103,8 +103,11 @@ export type DraftSession = {
    *  `autoPickInfo` (rarity/colors per card) is what auto-pick ranks cards by for absent players;
    *  `soloReserve` is required for a one-player draft (see packBuilder's buildSoloReserve). */
   startDraft: (rounds: DraftPackState[][], config: DraftConfig, options?: { autoPickInfo?: AutoPickInfo; soloReserve?: DraftPackState[][] }) => boolean
-  /** Pick a card from our current pack. No-op if we don't currently hold a pack. */
-  pickCard: (scryfallId: string) => void
+  /** Pick a card from our current pack. False if nothing was picked: no pack in hand, a second click
+   *  too soon after the last, or no connection to send it over. */
+  pickCard: (scryfallId: string) => boolean
+  /** Host only, lobby: show everyone in the room which packs are chosen so far. */
+  shareConfig: (config: DraftConfig) => void
   /** Host only, never automatic: pick for an away seat whose player isn't coming back, so the
    *  rest of the table can finish. Stops the moment that player reconnects. */
   autoPickNow: (seat: Seat) => void
@@ -566,16 +569,16 @@ export function useDraftSession(localPlayerId: string, localName: string): Draft
     [roster],
   )
 
-  const pickCard = useCallback((scryfallId: string) => {
+  const pickCard = useCallback((scryfallId: string): boolean => {
     const conn = connRef.current
     const pack = packQueueRef.current[0]
-    if (!conn || !pack) return
+    if (!conn || !pack) return false
     // With a second pack already queued, the next one slides into the same grid the moment a
     // pick is made — so the second click of a double-click landed on whatever card of THAT
     // pack was now under the cursor, and counted as a real pick.
     const now = Date.now()
-    if (now - lastPickAtRef.current < PICK_GUARD_MS) return
-    if (!pack.cards.includes(scryfallId)) return
+    if (now - lastPickAtRef.current < PICK_GUARD_MS) return false
+    if (!pack.cards.includes(scryfallId)) return false
     // Optimistic, same "sender applies locally" pattern the rest of this app's wire layer
     // uses — a rejection (draftPickRejected) rolls this back by restoring `pack` to the
     // front of the queue, leaving the picker waiting rather than silently losing the pack.
@@ -593,9 +596,14 @@ export function useDraftSession(localPlayerId: string, localName: string): Draft
       bumpPackQueue()
       setMyPool((prev) => removeLastOccurrence(prev, scryfallId))
       setPickError("You're not connected right now, so that pick wasn't sent — try again in a moment.")
-      return
+      return false
     }
     lastPickAtRef.current = now
+    return true
+  }, [])
+
+  const shareConfig = useCallback((next: DraftConfig) => {
+    if (phaseRef.current === 'lobby') connRef.current?.broadcastDraftConfig(next)
   }, [])
 
   const autoPickNow = useCallback((target: Seat) => {
@@ -659,6 +667,7 @@ export function useDraftSession(localPlayerId: string, localName: string): Draft
     seatedSeats,
     startDraft,
     pickCard,
+    shareConfig,
     autoPickNow,
     botSeats,
     matchStatuses,

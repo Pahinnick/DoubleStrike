@@ -41,4 +41,8 @@ export type DraftConfig = {
   /** Cards per pack. Fixed by the booster type for a set draft; host-chosen for a cube. */
   packSize: number
   packsPerPlayer: number
+  /** Scryfall ids of creatures whose art can go on the pack wrappers (see draft/packArt.ts). The
+   *  host picks them, since only the host has the set or cube loaded; each player's app then draws
+   *  its own mix. Absent from an older host: the wrappers are plain. */
+  wrapperArt?: string[]
 }
