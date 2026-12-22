@@ -1,7 +1,7 @@
 import { clear, getMany, set, setMany } from 'idb-keyval'
 import { getCastingManaCost, getDisplayImage } from '../api/scryfall'
 import type { CardFace, CardPrices, ImageUris, LegalityStatus, RelatedCard, ScryfallCard } from '../api/scryfallTypes'
-import { cardSnapshotsStore } from './db'
+import { cardSnapshotsStore, cheapestPricesStore } from './db'
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -165,4 +165,34 @@ export async function saveSnapshots(cards: ScryfallCard[]): Promise<void> {
  *  was just cleared here for the rest of the session. */
 export async function clearCardCache(): Promise<void> {
   await clear(cardSnapshotsStore)
+  await clear(cheapestPricesStore)
+}
+
+/** A card's oracle id. Reversible cards carry it only on their faces. */
+export function snapshotOracleId(snapshot: CardSnapshot): string | undefined {
+  return snapshot.oracle_id || snapshot.card_faces?.[0]?.oracle_id
+}
+
+export type CheapestPrice = {
+  /** null: no printing has a price, which is an answer, unlike a missing entry. */
+  usd: number | null
+  cachedAt: string
+}
+
+export function isCheapestPriceStale(entry: CheapestPrice): boolean {
+  return Date.now() - new Date(entry.cachedAt).getTime() > STALE_AFTER_MS
+}
+
+export async function getCheapestPrices(oracleIds: string[]): Promise<(CheapestPrice | undefined)[]> {
+  if (oracleIds.length === 0) return []
+  return getMany<CheapestPrice>(oracleIds, cheapestPricesStore)
+}
+
+export async function saveCheapestPrices(prices: Map<string, number | null>): Promise<void> {
+  if (prices.size === 0 || !persistenceEnabled) return
+  const cachedAt = new Date().toISOString()
+  await setMany(
+    [...prices].map(([id, usd]): [string, CheapestPrice] => [id, { usd, cachedAt }]),
+    cheapestPricesStore,
+  )
 }

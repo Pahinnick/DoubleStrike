@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getCastingManaCost, getDisplayImage, searchAllPrints } from './scryfall'
+import { fetchCheapestPrices, getCastingManaCost, getDisplayImage, searchAllPrints } from './scryfall'
 import type { ScryfallCard } from './scryfallTypes'
 
 function makeCard(overrides: Partial<ScryfallCard>): ScryfallCard {
@@ -94,5 +94,33 @@ describe('fetched cards', () => {
     )
     const [card] = await searchAllPrints('set:ecl is:booster')
     expect(card.type_line).toBe('Land — Swamp Mountain')
+  })
+})
+
+describe('fetchCheapestPrices', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('answers for every card: its price, or null when no printing has one', async () => {
+    const plain = makeCard({ id: 'a', oracle_id: 'o1', prices: { usd: '0.68', usd_foil: '0.32' } })
+    const reversible = { ...makeCard({ id: 'b', prices: { usd: '7.30' } }), oracle_id: undefined, card_faces: [{ name: 'x', mana_cost: '', oracle_id: 'o2' }] }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [plain, reversible] }), { status: 200 })))
+    expect([...(await fetchCheapestPrices(['o1', 'o2', 'o3']))]).toEqual([['o1', 0.32], ['o2', 7.3], ['o3', null]])
+  })
+
+  it('keeps each search under 1000 characters, and leaves out cards whose search failed', async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`)
+    const queries: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        queries.push(new URL(url).searchParams.get('q')!)
+        const status = queries.length === 1 ? 500 : 404
+        return new Response(JSON.stringify({ status, code: 'x', details: '' }), { status })
+      }),
+    )
+    const prices = await fetchCheapestPrices(ids)
+    expect(queries).toHaveLength(2)
+    expect(Math.max(...queries.map((q) => q.length))).toBeLessThan(1000)
+    expect([...prices]).toEqual([[ids[18], null], [ids[19], null]])
   })
 })

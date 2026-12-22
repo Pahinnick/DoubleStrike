@@ -5,14 +5,15 @@ import { computeColorPipTotals, computeManaCurve } from '../../engine/deckStats'
 import { averageManaValue, landDropOdds, recommendTotalLands, splitLandsByColorNeed } from '../../engine/manaRecommendation'
 import { deriveManaBase, manaBaseFromOverride, type DeckLandInput } from '../../engine/manaSources'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
+import { useCheapestPrices } from '../../hooks/useCheapestPrices'
 import { useSaltScores } from '../../hooks/useSaltScores'
 import { useDeck } from '../../state/DeckContext'
 import { useOpenDeckBracket } from '../../hooks/useDeckBrackets'
 import { useProfiles } from '../../state/ProfileContext'
 import type { ManaBaseOverride } from '../../state/types'
-import type { CardSnapshot } from '../../storage/cardCache'
+import { snapshotOracleId, type CardSnapshot } from '../../storage/cardCache'
 import type { Color } from '../../utils/colors'
-import { formatUsd, getCardUsdPrice } from '../../utils/price'
+import { cheapestDeckTotal, formatUsd, getCardUsdPrice } from '../../utils/price'
 import AvgTurnTable from './AvgTurnTable'
 import BracketSummary from './BracketSummary'
 import { CollapsibleHeading, useSectionCollapsed } from './collapsibleSection'
@@ -84,6 +85,27 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
     }
     return { total, priced }
   }, [mainboard, snapshots])
+
+  const oracleIds = useMemo(
+    () => mainboard.map((c) => snapshots.get(c.scryfallId)).flatMap((s) => (s && snapshotOracleId(s)) || []),
+    [mainboard, snapshots],
+  )
+  const [cheapest, refreshCheapest] = useCheapestPrices(oracleIds)
+  // Only once every card is in: a total still missing half the deck would look like a bargain.
+  const cheapestTotal = useMemo(() => {
+    if (snapshots.size < allUniqueIds.length || oracleIds.some((id) => !cheapest.prices.has(id))) return undefined
+    return cheapestDeckTotal(
+      mainboard.map((deckCard) => {
+        const snapshot = snapshots.get(deckCard.scryfallId)
+        const oracleId = snapshot && snapshotOracleId(snapshot)
+        return {
+          quantity: deckCard.quantity,
+          chosen: snapshot && getCardUsdPrice(snapshot),
+          cheapest: oracleId ? cheapest.prices.get(oracleId) : undefined,
+        }
+      }),
+    )
+  }, [mainboard, snapshots, allUniqueIds, oracleIds, cheapest.prices])
 
   const cardNames = useMemo(
     () => [...new Set(mainboard.map((c) => snapshots.get(c.scryfallId)?.name).filter((n): n is string => !!n))],
@@ -187,7 +209,7 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
     if (refreshing) return
     setRefreshing(true)
     try {
-      await Promise.all([refreshSnapshots(), refreshSaltScores()])
+      await Promise.all([refreshSnapshots(), refreshSaltScores(), refreshCheapest()])
     } finally {
       setRefreshing(false)
     }
@@ -223,8 +245,24 @@ function DeckStatsPanel({ expanded, onExpand, onCollapse }: Props) {
             <div className="stats-price-salt__stat">
               <span className="stats-price-salt__label">Estimated price</span>
               <span className="stats-price-salt__value">{formatUsd(priceTotal.total)}</span>
+              <span
+                className="stats-price-salt__cheapest"
+                title="What this deck would cost with every card in its cheapest paper printing, instead of the art you picked"
+              >
+                {cheapestTotal !== undefined ? (
+                  <>
+                    <strong>{formatUsd(cheapestTotal)}</strong> with cheapest prints
+                  </>
+                ) : cheapest.loading || snapshots.size < allUniqueIds.length ? (
+                  'Finding cheapest prints…'
+                ) : (
+                  'Cheapest prints unavailable'
+                )}
+              </span>
               {priceTotal.priced < deckSize && (
-                <span className="stats-price-salt__note">{deckSize - priceTotal.priced} without price data</span>
+                <span className="stats-price-salt__note" title="The art you picked for these has no listed price, so the estimate leaves them out">
+                  {deckSize - priceTotal.priced} without price data in this art
+                </span>
               )}
             </div>
             <div className="stats-price-salt__stat">

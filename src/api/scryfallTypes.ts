@@ -10,6 +10,8 @@ export type ImageUris = {
 }
 
 export type CardFace = {
+  /** Only on reversible cards, which have no top-level one. */
+  oracle_id?: string
   name: string
   mana_cost: string
   cmc?: number

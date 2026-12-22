@@ -1,3 +1,4 @@
+import { getLowestUsdPrice } from '../utils/price'
 import type { SortOrder } from '../utils/scryfallQuery'
 import type { BulkDataInfo, CardIdentifier, ImageUris, ScryfallCard, ScryfallCatalog, ScryfallError, ScryfallList, ScryfallSet } from './scryfallTypes'
 
@@ -228,6 +229,39 @@ function chunk<T>(items: T[], size: number): T[][] {
     chunks.push(items.slice(i, i + size))
   }
   return chunks
+}
+
+/** As many oracle ids as fit in one search: Scryfall turns away queries over 1000 characters. */
+const CHEAPEST_BATCH_SIZE = 18
+/** Real, playable paper cards only: gold-bordered, oversized and collectors' reprints are often
+ *  cheaper but can't go in a deck. */
+const CHEAPEST_FILTER = 'usd>0 game:paper -border:gold -is:oversized -st:memorabilia prefer:usd-low'
+
+/**
+ * The price of each card's cheapest printing, by oracle id; null when no printing has a price.
+ * One search answers for a whole batch, so a 100-card deck takes about six requests. Cards in a
+ * batch whose request failed are left out of the result.
+ */
+export async function fetchCheapestPrices(oracleIds: string[]): Promise<Map<string, number | null>> {
+  const prices = new Map<string, number | null>()
+  await Promise.all(
+    chunk(oracleIds, CHEAPEST_BATCH_SIZE).map(async (batch) => {
+      const query = `(${batch.map((id) => `oracleid:${id}`).join(' or ')}) ${CHEAPEST_FILTER}`
+      let cards: ScryfallCard[] = []
+      try {
+        cards = (await scryfallFetch<ScryfallList<ScryfallCard>>(`${API_BASE}/cards/search?q=${encodeURIComponent(query)}`)).data
+      } catch (err) {
+        // 404 is Scryfall's "no cards match": none of these has a priced printing.
+        if (!(err instanceof ScryfallApiError && err.status === 404)) return
+      }
+      for (const id of batch) prices.set(id, null)
+      for (const card of cards) {
+        const id = card.oracle_id ?? card.card_faces?.[0]?.oracle_id
+        if (id && prices.has(id)) prices.set(id, getLowestUsdPrice(card) ?? null)
+      }
+    }),
+  )
+  return prices
 }
 
 /**

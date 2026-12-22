@@ -8,6 +8,8 @@ export const cardSnapshotsStore = createStore('mtgdb-card-snapshots', 'snapshots
 export const tagIndexStore = createStore('mtgdb-tag-index', 'tags')
 export const profilesStore = createStore('mtgdb-profiles', 'profiles')
 export const soloGameStore = createStore('mtgdb-solo-game', 'saves')
+// Each card's cheapest printing, keyed by oracle id. Additive store.
+export const cheapestPricesStore = createStore('mtgdb-cheapest-prices', 'prices')
 export const saltScoresStore = createStore('mtgdb-salt-scores', 'salt')
 export const commanderPopularityStore = createStore('mtgdb-commander-popularity', 'popularity')
 // EDHREC's per-commander card recommendations, keyed by commander slug. Additive store, no

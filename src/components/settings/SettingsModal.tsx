@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { resetInMemoryCardCache } from '../../api/scryfall'
 import { resetCardSnapshotSession } from '../../hooks/useCardSnapshots'
+import { resetCheapestPriceSession } from '../../hooks/useCheapestPrices'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
 import { MAX_PARALLAX, useProfileSettings } from '../../hooks/useProfileSettings'
 import { notifyInfo } from '../../notifications'
@@ -48,6 +49,7 @@ function SettingsModal({ onClose }: Props) {
       await clearCardCache()
       resetInMemoryCardCache()
       resetCardSnapshotSession()
+      resetCheapestPriceSession()
       notifyInfo('Cleared cached card data.')
     } finally {
       setClearingCache(false)
