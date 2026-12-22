@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { TaggableCard } from '../../api/scryfallTypes'
 import { useProfiles } from '../../state/ProfileContext'
 import type { FoilKind } from '../../state/types'
@@ -26,19 +26,26 @@ export const PREVIEW_SCALE_MIN = 0.6
 export const PREVIEW_SCALE_MAX = 2.5
 const PREVIEW_SCALE_STEP = 0.1
 
-type HoverPreviewContextValue = {
-  hover: HoverState
+/** The setters alone, which never change. Every card on screen needs these and none needs `hover`
+ *  itself, which changes with each mouse movement: sharing one context redrew a whole deck of cards
+ *  every time the mouse moved over one of them. */
+type HoverPreviewSetters = {
   setHover: (state: HoverState) => void
   /** Records which DOM element the current hover actually came from, purely so the
    *  disconnection-watching MutationObserver below knows what to check — not meant for consumers,
    *  see useHoverPreview. Pass null when clearing hover. */
   setHoverElement: (el: Element | null) => void
+}
+
+type HoverPreviewContextValue = {
+  hover: HoverState
   /** Multiplier on the preview's base size — a per-session zoom preference (Alt+scroll while
    *  hovering any card), not per-hover: it persists across cards until changed again. */
   previewScale: number
 }
 
 const HoverPreviewContext = createContext<HoverPreviewContextValue | null>(null)
+const HoverPreviewSettersContext = createContext<HoverPreviewSetters | null>(null)
 
 export function HoverPreviewProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfiles()
@@ -163,15 +170,23 @@ export function HoverPreviewProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('wheel', onWheel)
   }, [])
 
+  const setters = useMemo(() => ({ setHover, setHoverElement }), [setHover, setHoverElement])
+
   return (
-    <HoverPreviewContext.Provider value={{ hover, setHover, setHoverElement, previewScale }}>
-      {children}
-    </HoverPreviewContext.Provider>
+    <HoverPreviewSettersContext.Provider value={setters}>
+      <HoverPreviewContext.Provider value={{ hover, previewScale }}>{children}</HoverPreviewContext.Provider>
+    </HoverPreviewSettersContext.Provider>
   )
 }
 
 export function useHoverPreviewContext(): HoverPreviewContextValue {
   const ctx = useContext(HoverPreviewContext)
   if (!ctx) throw new Error('useHoverPreviewContext must be used within a HoverPreviewProvider')
+  return ctx
+}
+
+export function useHoverPreviewSetters(): HoverPreviewSetters {
+  const ctx = useContext(HoverPreviewSettersContext)
+  if (!ctx) throw new Error('useHoverPreviewSetters must be used within a HoverPreviewProvider')
   return ctx
 }

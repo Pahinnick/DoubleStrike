@@ -921,6 +921,14 @@
   transform: scale(1.12);
 }
 
+/* The partner switch in the command zone sits on the right and is always shown: the zones hug the
+   right edge of the screen, so the big hover preview opens to the left, over the usual corner. */
+.zone-pile--command .playtest-card__flip-button {
+  left: auto;
+  right: 4px;
+  opacity: 1;
+}
+
 .playtest-card__token-badge {
   position: absolute;
   bottom: -4px;
@@ -1258,6 +1266,8 @@
 }
 
 .zone-pile__slot {
+  /* Anchors the commander flip button, which otherwise lands in the corner of the whole zone panel. */
+  position: relative;
   width: 90px;
   align-self: center;
   aspect-ratio: 5 / 7;
@@ -2123,6 +2133,38 @@
   cursor: grabbing;
   transform: scale(1.08);
   box-shadow: 0 14px 24px rgba(0, 0, 0, 0.6), inset 0 0 0 4px rgba(0, 0, 0, 0.4);
+}
+
+.table-counter__remove {
+  position: absolute;
+  top: -4px;
+  right: 6px;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  background-color: rgba(12, 12, 15, 0.95);
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.table-counter:hover .table-counter__remove,
+.table-counter__remove:focus-visible {
+  opacity: 1;
+}
+
+.table-counter__remove:hover {
+  border-color: #e0574f;
+  background-color: #b3342d;
+}
+
+.table-counter.is-dragging .table-counter__remove {
+  opacity: 0;
 }
 
 .table-counter__value {

@@ -434,8 +434,9 @@
 
 /* ---- Bottom bar ------------------------------------------------------------------------------
    A frosted pill floating just above the card's bottom edge. Two layers share one grid cell:
-   the stats (count / price / salt) at rest, the quantity stepper + menu on hover or focus. They
-   cross-slide vertically, so the swap reads as one control changing face rather than a popup. */
+   the stats (count / price / salt) at rest, the quantity stepper + menu on hover or focus. The
+   stats slide away while the buttons fade in where they stand: a button still on its way in is one
+   you can miss. */
 .deck-card-grid-item__bar {
   position: absolute;
   left: 5px;
@@ -489,8 +490,19 @@
   gap: 3px;
   padding: 0 2px;
   opacity: 0;
-  transform: translateY(100%);
+}
+
+/* With a mouse the buttons take a press even before they've been drawn: a quick hand can arrive and
+   click before the hover style catches up, and that click used to land on the price instead. By touch
+   there is no hover, so a first tap still only reveals them. */
+.deck-card-grid-item__stats {
   pointer-events: none;
+}
+
+@media (hover: none) {
+  .deck-card-grid-item__controls {
+    pointer-events: none;
+  }
 }
 
 .deck-card-grid-item:hover .deck-card-grid-item__stats,
@@ -502,7 +514,6 @@
 .deck-card-grid-item:hover .deck-card-grid-item__controls,
 .deck-card-grid-item:focus-within .deck-card-grid-item__controls {
   opacity: 1;
-  transform: translateY(0);
   pointer-events: auto;
 }
 
@@ -550,6 +561,7 @@
 /* Three classes deep on purpose: it has to outrank the global button rules, including the
    Vaporwave proximity glow (:root[data-theme] button), which would otherwise haze these. */
 .deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step {
+  position: relative;
   flex-shrink: 0;
   width: 18px;
   height: 18px;
@@ -569,13 +581,23 @@
     transform 0.12s;
 }
 
+/* The clickable area reaches past the small circle: the full height of the bar, and half the gap to
+   its neighbour. */
+.deck-card-grid-item__bar .deck-card-grid-item__step::before {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
+}
+
 .deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step:hover {
   background-color: var(--accent);
   transform: scale(1.1);
 }
 
+/* Pressing darkens rather than shrinks it: a button that shrinks can leave the cursor outside its
+   edge by the time the mouse comes up, and then the click never counts. */
 .deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__step:active {
-  transform: scale(0.92);
+  background-color: color-mix(in srgb, var(--accent) 70%, #000);
 }
 
 .deck-card-grid-item .deck-card-grid-item__bar .deck-card-grid-item__menu-trigger {

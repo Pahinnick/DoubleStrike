@@ -30,7 +30,7 @@ const MOUSE_SHORTCUTS: Shortcut[] = [
   { keys: 'Drag a card close to another', description: 'It lines up beside, above or below that card' },
   { keys: 'Drop an Equipment, Aura, artifact or enchantment on a card', description: 'Attaches it there. Drag it off, or right-click it and pick Unattach, to take it off again' },
   { keys: 'Alt while dropping a card', description: 'Puts it down exactly there, without lining up or attaching' },
-  { keys: 'Click / right-click a counter on the table', description: '+1 / -1. Drag it anywhere, and click its name for more' },
+  { keys: 'Click / right-click a counter on the table', description: '+1 / -1. Drag it anywhere, click its name for more, and use its × (or Delete while hovering) to take it off the table' },
   { keys: 'Alt + scroll over a card', description: 'Resize the hover-preview popup' },
   { keys: 'Alt + click empty battlefield', description: 'Ping that spot for everyone in the pod' },
   { keys: 'Alt + click a card', description: 'Flash-highlight that card for everyone in the pod' },

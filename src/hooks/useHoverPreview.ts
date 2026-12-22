@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { TaggableCard } from '../api/scryfallTypes'
-import { useHoverPreviewContext, type HoverCounters } from '../components/shared/HoverPreviewContext'
+import { useHoverPreviewSetters, type HoverCounters } from '../components/shared/HoverPreviewContext'
 import type { FoilKind } from '../state/types'
 
 type PointerTarget = { clientX: number; clientY: number; currentTarget: Element }
@@ -29,7 +29,7 @@ export function useHoverPreview(
   { onMouseEnter: (event: PointerTarget) => void; onMouseMove: (event: PointerTarget) => void; onMouseLeave: () => void; onFocus: (event: FocusTarget) => void; onBlur: () => void },
   { x: number; y: number },
 ] {
-  const { setHover, setHoverElement } = useHoverPreviewContext()
+  const { setHover, setHoverElement } = useHoverPreviewSetters()
   const [foilPoint, setFoilPoint] = useState(CENTER)
 
   const showAtCursor = useCallback(

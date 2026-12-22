@@ -8,6 +8,7 @@ import { computeDeckLegality } from '../../engine/legality'
 import { isLandCard } from '../../engine/cardTypes'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
 import { castabilityKey, useDeckCastability } from '../../hooks/useDeckCastability'
+import { useDeleteHoveredCard } from '../../hooks/useDeleteHoveredCard'
 import { useCommanderNames } from '../../hooks/useCommanderNames'
 import { useProfileSettings } from '../../hooks/useProfileSettings'
 import { useSaltScores } from '../../hooks/useSaltScores'
@@ -50,6 +51,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
   const [managingCategories, setManagingCategories] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const sectionRef = useRef<HTMLElement>(null)
+  useDeleteHoveredCard(sectionRef, (scryfallId, board) => dispatch({ type: 'REMOVE_CARD', scryfallId, board }))
 
   function toggleGroup(label: string) {
     setCollapsedGroups((prev) => {
@@ -256,8 +258,11 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
       </div>
 
       {visibleCards.length === 0 && <p className="search-status">No cards yet — add some from search.</p>}
-      {groupBy === 'category' && visibleCards.length > 0 && (
-        <p className="deck-drag-hint">Drag a card onto a category to reassign it.</p>
+      {visibleCards.length > 0 && (
+        <p className="deck-drag-hint">
+          {groupBy === 'category' && 'Drag a card onto a category to reassign it. '}
+          Press Delete over a card to remove it, Ctrl+Z to undo.
+        </p>
       )}
 
       {groups.map((group) => {

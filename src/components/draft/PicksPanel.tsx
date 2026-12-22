@@ -3,7 +3,7 @@ import { parseDraftCardKey } from '../../draft/draftCard'
 import { computeManaCurve } from '../../engine/deckStats'
 import type { DraftCardArt } from '../../hooks/useDraftCardArt'
 import type { CardSnapshot } from '../../storage/cardCache'
-import { useHoverPreviewContext } from '../shared/HoverPreviewContext'
+import { useHoverPreviewSetters } from '../shared/HoverPreviewContext'
 import ManaCost from '../shared/ManaCost'
 import ManaCurveChart from '../stats/ManaCurveChart'
 import ColorBars from './ColorBars'
@@ -21,7 +21,7 @@ const CENTER = { x: 0.5, y: 0.5 }
 
 /** One pick in the list. Hovering it shows the whole card beside the list, level with the row. */
 function PoolRow({ snapshot, foil }: { snapshot: CardSnapshot | undefined; foil: boolean }) {
-  const { setHover, setHoverElement } = useHoverPreviewContext()
+  const { setHover, setHoverElement } = useHoverPreviewSetters()
   const show = (row: Element) => {
     if (!snapshot) return
     const rect = row.getBoundingClientRect()

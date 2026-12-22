@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import ErrorBoundary from './components/shared/ErrorBoundary.tsx'
+import { installButtonDragGuard } from './utils/buttonDragGuard.ts'
+
+installButtonDragGuard()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

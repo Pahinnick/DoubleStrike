@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { MAX_COUNTER_LABEL, type TableCounter } from '../../net/tableCounters'
 import CardContextMenu from '../shared/CardContextMenu'
 import { COUNTER_COLORS, swatchFor } from './counterFormat'
@@ -22,12 +22,29 @@ type Props = {
 
 /** A counter lying on the table: a heavy disc with a number, and a name plate under it. Click the
  *  disc to add one, right-click to take one off, middle-click to type a number, and drag it anywhere.
- *  The plate opens its menu. */
+ *  The plate opens its menu; the × shown on hover, or Delete while hovering, takes it off the table. */
 function TableCounterToken({ counter, left, top, zoom, startNaming = false, onNamed, onAdjust, onEdit, onMove, onRemove }: Props) {
   const { middleClick, prompt } = useNumberEntry()
   const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [naming, setNaming] = useState(startNaming)
+  const [hovered, setHovered] = useState(false)
+  const onRemoveRef = useRef(onRemove)
+  onRemoveRef.current = onRemove
+  useEffect(() => {
+    if (!hovered || naming) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      // Ahead of the table's own Delete, which would also send any selected cards to the graveyard.
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      onRemoveRef.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [hovered, naming])
   // Set by a drag so the click that ends it isn't also a +1.
   const draggedRef = useRef(false)
   const typeNumber = middleClick(counter.label, counter.value, (value) => onEdit({ value }), true)
@@ -66,7 +83,22 @@ function TableCounterToken({ counter, left, top, zoom, startNaming = false, onNa
       style={{ left: left + (drag?.dx ?? 0), top: top + (drag?.dy ?? 0), '--counter-color': swatchFor(counter.color) } as CSSProperties}
       // Without its own title it would show the table's.
       title=""
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
+      <button
+        type="button"
+        className="table-counter__remove"
+        aria-label={`Remove ${counter.label} counter`}
+        title="Remove from the table (Delete)"
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation()
+          onRemove()
+        }}
+      >
+        ×
+      </button>
       <button
         type="button"
         className="table-counter__disc"
