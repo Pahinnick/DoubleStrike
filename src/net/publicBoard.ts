@@ -13,7 +13,7 @@
 import type { GameState } from '../state/gameReducer'
 import { isOwnCommander, zoneCards } from '../state/gameReducer'
 import { MANA_COLOR_KEYS, type ManaColorKey } from '../utils/colors'
-import { FACE_DOWN_SCRYFALL_ID, type CounterPile, type PtCounterPile, type PublicBoard, type PublicCard, type PublicPileCard, type Seat } from './protocol'
+import { FACE_DOWN_SCRYFALL_ID, isSeat, type CounterPile, type PtCounterPile, type PublicBoard, type PublicCard, type PublicPileCard, type Seat, type ZoneActivity } from './protocol'
 
 export type LocalIdentity = {
   playerId: string
@@ -22,6 +22,8 @@ export type LocalIdentity = {
   /** The sender's chosen playmat skin, so opponents can render your own choice in your quadrant
    *  instead of theirs — see useBattlefieldSkin.ts and PlaytestView's per-seat skin layers. */
   battlefieldSkin?: string
+  /** What this player is looking through right now, if anything. */
+  activity?: ZoneActivity
 }
 
 /**
@@ -42,6 +44,7 @@ function toPublicCard(card: {
   ownerSeat?: Seat
   faceDown?: boolean
   atSeat?: Seat
+  attachedTo?: string
 }): PublicCard {
   const pub: PublicCard = {
     instanceId: card.instanceId,
@@ -61,6 +64,7 @@ function toPublicCard(card: {
   if (card.ownerSeat !== undefined) pub.ownerSeat = card.ownerSeat
   if (card.faceDown) pub.faceDown = true
   if (card.atSeat !== undefined) pub.atSeat = card.atSeat
+  if (card.attachedTo !== undefined) pub.attachedTo = card.attachedTo
   return pub
 }
 
@@ -102,7 +106,7 @@ function toPublicCommanderDamage(commanderDamage: Record<number, number>): Parti
   const sparse: Partial<Record<Seat, number>> = {}
   for (const [key, value] of Object.entries(commanderDamage)) {
     const seat = Number(key)
-    if (value > 0 && (seat === 0 || seat === 1 || seat === 2 || seat === 3)) sparse[seat] = value
+    if (value > 0 && isSeat(seat)) sparse[seat] = value
   }
   return sparse
 }
@@ -120,6 +124,7 @@ export function toPublicBoard(state: GameState, identity: LocalIdentity): Public
     poison: state.poison,
     // Count only — the actual hand cards never leave this client.
     handCount: zoneCards(state, 'hand').length,
+    libraryCount: zoneCards(state, 'library').length,
     battlefield: zoneCards(state, 'battlefield').map(toPublicCard),
     // Graveyard/exile/command are public zones, so their contents are shared in full.
     graveyard: zoneCards(state, 'graveyard').map(toPublicPileCard),
@@ -141,6 +146,7 @@ export function toPublicBoard(state: GameState, identity: LocalIdentity): Public
   }
   if (identity.battlefieldSkin) board.battlefieldSkin = identity.battlefieldSkin
   if (state.scooped) board.scooped = true
+  if (identity.activity) board.activity = identity.activity
   const floatingMana = toPublicFloatingMana(state.floatingMana)
   if (floatingMana) board.floatingMana = floatingMana
   return board

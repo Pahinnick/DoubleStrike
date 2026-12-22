@@ -696,7 +696,7 @@
 }
 
 /* Landing-spot preview while dragging a card over the battlefield — a dashed outline at
-   exactly the position the drop would use (see computeDropPreview in PlaytestView.tsx),
+   exactly the position the drop would use (see landingFor in PlaytestView.tsx),
    not just a vague cursor-follow, so there's no guessing where it'll actually land. */
 .playtest__drop-preview {
   position: absolute;
@@ -751,6 +751,11 @@
   flex-direction: column;
   gap: 4px;
   z-index: 2;
+}
+
+/* An art chip prints its mana value in the top corner, where the piles would cover it. */
+.playtest__battlefield-card.is-chip .playtest-card__counter-stack {
+  top: 28px;
 }
 
 .playtest-card__counter-stack--left {
@@ -879,8 +884,8 @@
 
 /* Flip control for a double-faced card — see FlipFaceButton. Top-left, inside the card: in the
    hand fan each card's right side is covered by the next one, and the counter stacks hang off
-   the left and right edges, so this corner is the one that is always free. Faint until the card
-   is hovered so it doesn't clutter a full board. */
+   the left and right edges, so this corner is the one that is always free. Hidden until the card
+   is hovered so it doesn't clutter a full board, and dark whatever the theme or the art under it. */
 .playtest-card__flip-button {
   position: absolute;
   top: 4px;
@@ -891,8 +896,9 @@
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--accent);
-  background-color: var(--bg-panel-raised);
-  color: var(--accent);
+  background-color: rgba(12, 12, 15, 0.92);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.6);
+  color: #fff;
   font-size: 0.85rem;
   line-height: 1;
   display: flex;
@@ -900,12 +906,13 @@
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
-  opacity: 0.45;
+  opacity: 0;
   transition: opacity 0.12s ease, transform 0.12s ease;
 }
 
 .playtest__battlefield-card:hover > .playtest-card__flip-button,
 .playtest__hand-card:hover > .playtest-card__flip-button,
+.zone-pile:hover .playtest-card__flip-button,
 .playtest-card__flip-button:focus-visible {
   opacity: 1;
 }
@@ -1706,38 +1713,68 @@
   opacity: 0.8;
 }
 
-.peek-row__forced {
-  font-size: 0.75rem;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.peek-row__order {
+.peek-piles {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 60vh;
+  overflow-y: auto;
   display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin-left: 0.4rem;
-  padding-left: 0.4rem;
-  border-left: 1px solid var(--border);
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
 }
 
-.peek-row__order-position {
-  min-width: 1.1em;
-  font-size: 0.75rem;
+.zone-viewer--docked > .peek-piles {
+  flex-shrink: 1;
+  max-height: none;
+}
+
+.peek-pile {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.peek-pile.is-drop-target {
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.peek-pile h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.8rem;
+}
+
+.peek-pile__empty {
+  margin: 0;
+  padding: 0.5rem 0;
   color: var(--text-dim);
-  text-align: center;
+  font-size: 0.78rem;
+}
+
+/* The piles scroll together, not each on its own. */
+.peek-pile .zone-viewer__list {
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+}
+
+.peek-row {
+  cursor: grab;
+}
+
+.peek-row.is-drop-before {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.peek-row.is-drop-after {
+  box-shadow: 0 2px 0 var(--accent);
 }
 
 .peek-row__order-buttons {
-  display: flex;
-  flex-direction: column;
-  gap: 0.05rem;
-}
-
-.peek-row__order-buttons button {
-  font-size: 0.55rem;
-  line-height: 1;
-  padding: 0.1em 0.35em;
+  display: inline-flex;
+  gap: 0.2rem;
+  margin-left: auto;
 }
 
 
@@ -2020,6 +2057,118 @@
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.85), 0 0 14px 2px rgba(var(--accent-rgb), 0.5);
 }
 
+/* The card a dragged Equipment, Aura… would attach to if dropped now. */
+.playtest__battlefield-card.is-attach-target .playtest-card {
+  border-radius: 6px;
+  box-shadow: 0 0 0 3px #ffd36b, 0 0 16px 3px rgba(255, 211, 107, 0.55);
+}
+
+/* Someone is looking through this zone right now (see PublicBoard.activity). */
+.zone-activity {
+  align-self: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: #ffd36b;
+  color: #1b1405;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  animation: zone-activity-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes zone-activity-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* A counter lying on the table: a heavy disc with its number, and a name plate under it. */
+.table-counter {
+  position: absolute;
+  z-index: 38;
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.table-counter.is-dragging {
+  z-index: 47;
+}
+
+.table-counter__disc {
+  width: 74px;
+  height: 74px;
+  padding: 0;
+  border-radius: 50%;
+  border: 3px solid var(--counter-color);
+  background: radial-gradient(circle at 35% 28%, #3b3d44, #17181b 72%);
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.55), inset 0 0 0 4px rgba(0, 0, 0, 0.4), inset 0 2px 5px rgba(255, 255, 255, 0.2);
+  color: #fff;
+  cursor: grab;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.table-counter__disc:hover,
+.table-counter__disc:focus-visible {
+  border-color: var(--counter-color);
+  transform: scale(1.04);
+}
+
+.table-counter.is-dragging .table-counter__disc {
+  cursor: grabbing;
+  transform: scale(1.08);
+  box-shadow: 0 14px 24px rgba(0, 0, 0, 0.6), inset 0 0 0 4px rgba(0, 0, 0, 0.4);
+}
+
+.table-counter__value {
+  display: block;
+  font-size: 1.75rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  animation: table-counter-bump 0.2s ease-out;
+}
+
+@keyframes table-counter-bump {
+  from {
+    transform: scale(1.35);
+  }
+}
+
+.table-counter__name {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background-color: rgba(16, 17, 20, 0.92);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+
+.table-counter__each-turn {
+  display: block;
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 0.58rem;
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zone-activity,
+  .table-counter__value {
+    animation: none;
+  }
+}
+
 /* Per-seat status cluster, positioned in viewport space so it stays a constant,
    readable size at any zoom. */
 /* Fixed to the screen (top-left, one vertical strip) — never anchored to the table/camera, so
@@ -2027,9 +2176,8 @@
    seat's status in one place instead of scattering a cluster near each seat's own quadrant.
    Top-right was tried first but fought .playtest__zones (vertically centered on the right) for
    space; top-left leaves .playtest__zones' usual centered spot alone entirely. */
-/* Never scrolls — a Commander pod is capped at 4 seats (see MAX_PLAYERS), and each card below is
-   sized so all 4 comfortably fit stacked on any reasonable window without needing to scroll to
-   see the last one. */
+/* Each card below is sized so a regular table's 4 comfortably fit stacked on any reasonable window
+   without scrolling to see the last one. A bigger pod's opponents are more compact (is-big-pod). */
 .playtest__player-panel {
   position: absolute;
   top: 12px;
@@ -2038,6 +2186,35 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Five or six players: opponents' counters and zones share a row, so all six still fit. */
+.playtest__player-panel.is-big-pod {
+  gap: 6px;
+}
+
+.is-big-pod .playtest__seat-overlay:not(.is-self) .playtest__seat-main {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 5px 10px;
+}
+
+.is-big-pod .playtest__seat-overlay:not(.is-self) .playtest__seat-nameplate,
+.is-big-pod .playtest__seat-overlay:not(.is-self) .playtest__health-bar-wrap {
+  flex: 0 0 100%;
+}
+
+.is-big-pod .playtest__seat-overlay:not(.is-self) .playtest__seat-zones {
+  margin-left: auto;
+}
+
+/* Only a short window still has to scroll to the last player. */
+@media (max-height: 760px) {
+  .playtest__player-panel.is-big-pod {
+    max-height: calc(100% - 24px);
+    overflow: hidden auto;
+  }
 }
 
 /* A row, not a column: .playtest__seat-commanders as a full-height portrait column on the
@@ -2623,6 +2800,7 @@
 /* Clickable graveyard/exile chips on an opponent's overlay. */
 .playtest__seat-zones {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
@@ -3732,6 +3910,3 @@
 }
 
 /* Scry/surveil/cascade rows: the order arrows sit at the end of the button line. */
-.zone-viewer__moves .peek-row__order {
-  margin-left: auto;
-}

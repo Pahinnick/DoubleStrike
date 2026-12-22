@@ -1,4 +1,5 @@
 import { get, set } from 'idb-keyval'
+import type { TableCounter } from '../net/tableCounters'
 import type { GameState } from '../state/gameReducer'
 import { soloGameStore } from './db'
 
@@ -9,6 +10,8 @@ import { soloGameStore } from './db'
 export type SoloGameSave = {
   state: GameState
   deckUpdatedAt: string
+  /** Counters lying on the table in solo play. A pod's belong to the room instead. */
+  tableCounters?: TableCounter[]
 }
 
 export async function getSoloGameSave(deckId: string): Promise<SoloGameSave | undefined> {

@@ -7,6 +7,8 @@ import type { FoilKind } from '../../state/types'
 
 type Entry = { gameCard: GameCard; snapshot: CardSnapshot | undefined; foil?: FoilKind }
 
+export type ViewerMove = { label: string; title?: string; run: (instanceId: string) => void }
+
 type Props = {
   label: string
   entries: Entry[]
@@ -20,6 +22,9 @@ type Props = {
   readOnly?: boolean
   /** The zone being shown, so its rows don't offer moving a card to where it already is. */
   zone?: GameZone
+  /** Where a card can go, in place of the usual zones: searching another player's library has its
+   *  own places. `onMove` is not used then. */
+  moves?: ViewerMove[]
   /** Dock beside the zone rail (see --zone-dock-right) instead of centering over a dimmed screen. */
   docked?: boolean
 }
@@ -54,7 +59,7 @@ const MOVE_TARGETS: { zone: GameZone; label: string; title?: string }[] = [
   { zone: 'library', label: 'Library', title: 'Put on top of library' },
 ]
 
-function ZoneViewerRow({ entry, onMove, zone }: { entry: Entry; onMove?: Props['onMove']; zone?: GameZone }) {
+function ZoneViewerRow({ entry, moves }: { entry: Entry; moves: ViewerMove[] }) {
   const { gameCard, snapshot, foil } = entry
   const name = snapshot?.name ?? gameCard.scryfallId
   const image = snapshot ? getSnapshotImage(snapshot) : undefined
@@ -67,10 +72,10 @@ function ZoneViewerRow({ entry, onMove, zone }: { entry: Entry; onMove?: Props['
       {image ? <img className="zone-viewer__art" src={image.art_crop ?? image.small} alt="" /> : <span className="zone-viewer__img-placeholder" />}
       <span className="zone-viewer__body">
         <span className="zone-viewer__name">{name}</span>
-        {onMove && (
+        {moves.length > 0 && (
           <span className="zone-viewer__moves">
-            {MOVE_TARGETS.filter((t) => t.zone !== zone).map((t) => (
-              <button key={t.zone} type="button" title={t.title} onClick={() => onMove(gameCard.instanceId, t.zone)}>
+            {moves.map((t) => (
+              <button key={t.label} type="button" title={t.title} onClick={() => t.run(gameCard.instanceId)}>
                 {t.label}
               </button>
             ))}
@@ -81,13 +86,16 @@ function ZoneViewerRow({ entry, onMove, zone }: { entry: Entry; onMove?: Props['
   )
 }
 
-function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, readOnly, zone, docked }: Props) {
+function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, readOnly, zone, moves, docked }: Props) {
   useEscapeToClose(onClose)
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<TypeFilter | null>(null)
   const typeCounts = searchable ? TYPE_FILTERS.map((type) => ({ type, count: entries.filter((e) => hasType(e, type)).length })).filter((t) => t.count > 0) : []
   const filtered = searchable ? entries.filter((entry) => matchesQuery(entry, query) && (!typeFilter || hasType(entry, typeFilter))) : entries
-  const rowMove = readOnly ? undefined : onMove
+  const rowMoves: ViewerMove[] = readOnly
+    ? []
+    : (moves ??
+      (onMove ? MOVE_TARGETS.filter((t) => t.zone !== zone).map((t) => ({ label: t.label, title: t.title, run: (id: string) => onMove(id, t.zone) })) : []))
 
   return (
     <div className={`modal-overlay ${docked ? 'modal-overlay--zone-dock' : ''}`} role="dialog" aria-modal="true" aria-label={label} onClick={onClose}>
@@ -128,7 +136,7 @@ function ZoneViewerModal({ label, entries, onMove, onClose, note, searchable, re
         {entries.length > 0 && filtered.length === 0 && <p className="search-status">No matches.</p>}
         <ul className="zone-viewer__list">
           {filtered.map((entry) => (
-            <ZoneViewerRow key={entry.gameCard.instanceId} entry={entry} onMove={rowMove} zone={zone} />
+            <ZoneViewerRow key={entry.gameCard.instanceId} entry={entry} moves={rowMoves} />
           ))}
         </ul>
         <button type="button" onClick={onClose}>

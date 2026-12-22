@@ -10,6 +10,8 @@ const COUNTER_DRAG_TYPE = 'application/x-game-counter-pile'
 export type DraggedCounterPile = {
   /** The battlefield card this pile is currently sitting on. */
   fromInstanceId: string
+  /** The player whose card that is, when it isn't ours. */
+  fromPlayerId?: string
   pileId: string
   /** Generic counters and power/toughness counters are separate arrays on GameCard (`counters`
    *  vs `ptCounters`) — the drop handler needs to know which one to move the pile out of/into. */

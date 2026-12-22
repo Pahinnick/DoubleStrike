@@ -1,39 +1,89 @@
 import { describe, expect, it } from 'vitest'
-import { SEAT_JOIN_ORDER } from '../../net/protocol'
-import { ALL_SEATS, buildSpinSequence, DUEL_SEATS, completesRound, nextActiveSeat, pickRandomSeat, seatOrigin, tableSize } from './podLayout'
+import { SEAT_JOIN_ORDER, type Seat } from '../../net/protocol'
+import { buildSpinSequence, DUEL_SEATS, DUEL_TABLE, completesRound, nextActiveSeat, pickRandomSeat, podTable, seatAtPoint, seatOrigin, tableSize, TURN_ORDER } from './podLayout'
 
 const W = 2400
 const H = 1600
 
+const regular = podTable([0], false)
+const six = podTable([0, 1, 2, 3, 4], true)
+
 describe('podLayout', () => {
-  it('places the four seats in distinct 2×2 quadrants', () => {
-    const origins = ALL_SEATS.map((s) => seatOrigin(s, W, H))
-    const unique = new Set(origins.map((o) => `${o.x},${o.y}`))
-    expect(unique.size).toBe(4)
+  it('is the regular 2×2 table for one to four players', () => {
+    for (const players of [1, 2, 3, 4]) {
+      const table = podTable(SEAT_JOIN_ORDER.slice(0, players), false)
+      expect([...table.seats].sort()).toEqual([0, 1, 2, 3])
+      expect(tableSize(table, W, H)).toEqual({ width: 2 * W, height: 2 * H })
+    }
   })
 
   it('seats the host (0) bottom-left and fills across/up', () => {
-    expect(seatOrigin(0, W, H)).toEqual({ x: 0, y: H }) // bottom-left
-    expect(seatOrigin(1, W, H)).toEqual({ x: W, y: H }) // bottom-right
-    expect(seatOrigin(2, W, H)).toEqual({ x: 0, y: 0 }) // top-left
-    expect(seatOrigin(3, W, H)).toEqual({ x: W, y: 0 }) // top-right
+    expect(seatOrigin(regular, 0, W, H)).toEqual({ x: 0, y: H }) // bottom-left
+    expect(seatOrigin(regular, 1, W, H)).toEqual({ x: W, y: H }) // bottom-right
+    expect(seatOrigin(regular, 2, W, H)).toEqual({ x: 0, y: 0 }) // top-left
+    expect(seatOrigin(regular, 3, W, H)).toEqual({ x: W, y: 0 }) // top-right
+  })
+
+  it('grows a third column for five or six, without moving the first four', () => {
+    expect(tableSize(six, W, H)).toEqual({ width: 3 * W, height: 2 * H })
+    for (const seat of [0, 1, 2, 3] as const) expect(seatOrigin(six, seat, W, H)).toEqual(seatOrigin(regular, seat, W, H))
+    expect(seatOrigin(six, 4, W, H)).toEqual({ x: 2 * W, y: 0 })
+    expect(seatOrigin(six, 5, W, H)).toEqual({ x: 2 * W, y: H })
   })
 
   it('a 1v1 (draft match) table is just two boards, the first two seats a room hands out, facing each other', () => {
-    expect(tableSize(W, H, DUEL_SEATS)).toEqual({ width: W, height: 2 * H })
-    expect(seatOrigin(DUEL_SEATS[0], W, H)).toEqual({ x: 0, y: H }) // bottom
-    expect(seatOrigin(DUEL_SEATS[1], W, H)).toEqual({ x: 0, y: 0 }) // top, across from it
+    expect(tableSize(DUEL_TABLE, W, H)).toEqual({ width: W, height: 2 * H })
+    expect(seatOrigin(DUEL_TABLE, DUEL_SEATS[0], W, H)).toEqual({ x: 0, y: H }) // bottom
+    expect(seatOrigin(DUEL_TABLE, DUEL_SEATS[1], W, H)).toEqual({ x: 0, y: 0 }) // top, across from it
     expect(SEAT_JOIN_ORDER.slice(0, 2)).toEqual([...DUEL_SEATS])
   })
 
-  it('every quadrant sits within the full table bounds', () => {
-    const { width, height } = tableSize(W, H)
-    expect({ width, height }).toEqual({ width: 4800, height: 3200 })
-    for (const seat of ALL_SEATS) {
-      const o = seatOrigin(seat, W, H)
-      expect(o.x + W).toBeLessThanOrEqual(width)
-      expect(o.y + H).toBeLessThanOrEqual(height)
+  it('a pod back down to four uses the regular table, whichever seats are left', () => {
+    // Every way to have 2-4 players with the host still there.
+    const others = [1, 2, 3, 4, 5] as Seat[]
+    for (let mask = 1; mask < 32; mask++) {
+      const occupied: Seat[] = [0, ...others.filter((_, i) => mask & (1 << i))]
+      if (occupied.length > 4) continue
+      const table = podTable(occupied, false)
+      expect(tableSize(table, W, H)).toEqual({ width: 2 * W, height: 2 * H })
+      expect(table.seats).toHaveLength(4)
+      for (const seat of occupied) expect(table.seats).toContain(seat)
+      expect(new Set(table.seats.map((s) => JSON.stringify(seatOrigin(table, s, W, H)))).size).toBe(4)
+      expect(seatOrigin(table, 0, W, H)).toEqual({ x: 0, y: H })
+      // Turns still pass clockwise: bottom-left, top-left, top-right, bottom-right.
+      const clockwise = [`0,${H}`, '0,0', `${W},0`, `${W},${H}`]
+      const visited = TURN_ORDER.filter((s) => occupied.includes(s)).map((s) => {
+        const o = seatOrigin(table, s, W, H)
+        return clockwise.indexOf(`${o.x},${o.y}`)
+      })
+      expect(visited).toEqual([...visited].sort())
     }
+  })
+
+  it('finds whose quadrant a point is in, at either size and off the edge', () => {
+    for (const table of [regular, six, DUEL_TABLE]) {
+      for (const seat of table.seats) {
+        const o = seatOrigin(table, seat, W, H)
+        expect(seatAtPoint(table, o.x + W / 2, o.y + H / 2, W, H)).toBe(seat)
+      }
+    }
+    expect(seatAtPoint(six, 9 * W, -50, W, H)).toBe(4)
+    expect(seatAtPoint(regular, 9 * W, -50, W, H)).toBe(3)
+  })
+})
+
+describe('a five or six player table', () => {
+  it('passes the turn all the way round the edge, then ticks the round', () => {
+    const all = [0, 1, 2, 3, 4, 5] as const
+    const order: Seat[] = [0]
+    while (order.length < 6) order.push(nextActiveSeat(order[order.length - 1], all))
+    expect(order).toEqual([0, 2, 3, 4, 5, 1])
+    expect(nextActiveSeat(1, all)).toBe(0)
+    expect(all.filter((s) => completesRound(s, all, 0))).toEqual([1])
+  })
+
+  it('skips the sixth seat when five are playing', () => {
+    expect(nextActiveSeat(4, [0, 1, 2, 3, 4])).toBe(1)
   })
 })
 

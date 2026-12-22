@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Deck } from './types'
 import {
+  ATTACH_PEEK,
   buildStartingCards,
   gameReducer,
   maxCommanderDamage,
@@ -1019,5 +1020,68 @@ describe('gameReducer — flipping a double-faced card in hand', () => {
   it('does not flip a card in the library or graveyard', () => {
     const state = stateWith([{ instanceId: 'a', scryfallId: 's', zone: 'graveyard', tapped: false }])
     expect(gameReducer(state, { type: 'FLIP_CARD', instanceId: 'a' })).toBe(state)
+  })
+})
+
+describe('attached cards', () => {
+  const board = (): GameState => {
+    const play = (instanceId: string, x: number, y: number): GameAction => ({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', x, y })
+    return apply(startedGame(), play('c0', 100, 200), play('c1', 400, 200), play('c2', 700, 200))
+  }
+  const get = (s: GameState, id: string) => s.cards.find((c) => c.instanceId === id)!
+  const attach = (instanceId: string, hostId: string): GameAction => ({ type: 'ATTACH_CARD', instanceId, hostId, x: 0, y: 0 })
+
+  it('sit just above and behind the card they are on, the newest furthest back', () => {
+    const s = apply(board(), attach('c1', 'c0'), attach('c2', 'c0'))
+    expect(get(s, 'c1')).toMatchObject({ attachedTo: 'c0', x: 100, y: 200 - ATTACH_PEEK })
+    expect(get(s, 'c2')).toMatchObject({ attachedTo: 'c0', x: 100, y: 200 - 2 * ATTACH_PEEK })
+    expect(zoneCards(s, 'battlefield').map((c) => c.instanceId)).toEqual(['c2', 'c1', 'c0'])
+  })
+
+  it('move with their card, and come off when dragged away', () => {
+    let s = apply(board(), attach('c1', 'c0'), { type: 'SET_POSITION', instanceId: 'c0', x: 500, y: 300 })
+    expect(get(s, 'c1')).toMatchObject({ x: 500, y: 300 - ATTACH_PEEK })
+    s = apply(s, { type: 'SET_POSITION', instanceId: 'c1', x: 20, y: 30 })
+    expect(get(s, 'c1')).toMatchObject({ attachedTo: undefined, x: 20, y: 30 })
+  })
+
+  it('stay in play, unattached, when their card leaves', () => {
+    const s = apply(board(), attach('c1', 'c0'), { type: 'MOVE_CARD', instanceId: 'c0', toZone: 'graveyard' })
+    expect(get(s, 'c1')).toMatchObject({ zone: 'battlefield', attachedTo: undefined })
+  })
+
+  it('stay attached to a card given to another player, and to one that was never ours', () => {
+    let s = apply(board(), attach('c1', 'c0'), { type: 'REMOVE_CARD', instanceId: 'c0' }, { type: 'DRAW', count: 1 })
+    expect(get(s, 'c1').attachedTo).toBe('c0')
+    s = apply(s, attach('c2', 'theirs'), { type: 'FOLLOW_HOSTS', positions: [{ instanceId: 'c2', x: 5, y: 6, atSeat: 2 }] })
+    expect(get(s, 'c2')).toMatchObject({ attachedTo: 'theirs', x: 5, y: 6, atSeat: 2 })
+  })
+
+  it('go to the card underneath when put on another attached card, and never loop', () => {
+    const s = apply(board(), attach('c1', 'c0'), attach('c2', 'c1'))
+    expect(get(s, 'c2').attachedTo).toBe('c0')
+    const looped = apply(s, attach('c0', 'c1'))
+    expect(zoneCards(looped, 'battlefield')).toHaveLength(3)
+    expect(zoneCards(looped, 'battlefield').some((c) => c.attachedTo === undefined)).toBe(true)
+  })
+})
+
+describe('loyalty', () => {
+  const walkers = (s: GameState) => zoneCards(s, 'battlefield').map((c) => c.counters?.map((p) => p.value))
+
+  it('is put on as the card enters play, once, and gone when it leaves', () => {
+    const enter: GameAction = { type: 'MOVE_CARD', instanceId: 'c0', toZone: 'battlefield', x: 0, y: 0, loyalty: 4 }
+    let s = apply(startedGame(), enter)
+    expect(walkers(s)).toEqual([[4]])
+    s = apply(s, enter)
+    expect(walkers(s)).toEqual([[4]])
+    s = apply(s, { type: 'MOVE_CARD', instanceId: 'c0', toZone: 'graveyard' })
+    expect(s.cards.find((c) => c.instanceId === 'c0')!.counters).toBeUndefined()
+  })
+
+  it('is put on when a card in play flips into a planeswalker, not again after', () => {
+    const flip: GameAction = { type: 'FLIP_CARD', instanceId: 'c0', loyalty: 3 }
+    const s = apply(startedGame(), { type: 'MOVE_CARD', instanceId: 'c0', toZone: 'battlefield', x: 0, y: 0 }, flip, { type: 'FLIP_CARD', instanceId: 'c0' }, flip)
+    expect(walkers(s)).toEqual([[3]])
   })
 })

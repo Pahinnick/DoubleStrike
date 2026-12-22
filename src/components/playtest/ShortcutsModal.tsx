@@ -4,7 +4,7 @@ type Shortcut = { keys: string; description: string }
 
 const KEYBOARD_SHORTCUTS: Shortcut[] = [
   { keys: 'W A S D', description: 'Pan the camera' },
-  { keys: '1 – 4', description: 'Center the camera on that seat (multiplayer pod only)' },
+  { keys: '1 – 6', description: 'Center the camera on that seat (multiplayer pod only)' },
   { keys: '0', description: 'Fit the whole table in view (multiplayer pod only)' },
   {
     keys: 'F',
@@ -27,6 +27,10 @@ const KEYBOARD_SHORTCUTS: Shortcut[] = [
 
 const MOUSE_SHORTCUTS: Shortcut[] = [
   { keys: 'Middle-click a counter', description: 'Type its number in directly: card counters, power/toughness, life, poison, commander damage, floating mana' },
+  { keys: 'Drag a card close to another', description: 'It lines up beside, above or below that card' },
+  { keys: 'Drop an Equipment, Aura, artifact or enchantment on a card', description: 'Attaches it there. Drag it off, or right-click it and pick Unattach, to take it off again' },
+  { keys: 'Alt while dropping a card', description: 'Puts it down exactly there, without lining up or attaching' },
+  { keys: 'Click / right-click a counter on the table', description: '+1 / -1. Drag it anywhere, and click its name for more' },
   { keys: 'Alt + scroll over a card', description: 'Resize the hover-preview popup' },
   { keys: 'Alt + click empty battlefield', description: 'Ping that spot for everyone in the pod' },
   { keys: 'Alt + click a card', description: 'Flash-highlight that card for everyone in the pod' },

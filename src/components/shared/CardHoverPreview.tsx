@@ -35,7 +35,7 @@ function CardHoverPreview() {
     id: p.id,
     color: p.color,
     text: counterPileLabel(p),
-    name: counterPileName(p.color),
+    name: counterPileName(p.color, p.loyalty),
   }))
   const ptItems = (counters?.pt ?? []).map((p) => ({ id: p.id, color: p.color, text: formatPtCounters(p) }))
 

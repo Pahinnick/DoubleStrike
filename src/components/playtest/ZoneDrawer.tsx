@@ -159,7 +159,8 @@ function ZoneDrawer({ title, top, right, initialCount = 1, counted, other, onClo
 /** Shown when a library search closes: searching means shuffling afterward, so the choice is put
  *  in front of the player, docked where the search was, instead of left to memory (or the R key).
  *  Not forced — some effects put a card on top after the search and want the order kept. */
-export function ShuffleAsk({ onShuffle, onClose }: { onShuffle: () => void; onClose: () => void }) {
+export function ShuffleAsk({ whose, onShuffle, onClose }: { /** Whose library, when it isn't yours. */ whose?: string; onShuffle: () => void; onClose: () => void }) {
+  const library = whose ? `${whose}'s library` : 'your library'
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -168,11 +169,11 @@ export function ShuffleAsk({ onShuffle, onClose }: { onShuffle: () => void; onCl
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
-    <div className="zone-drawer zone-drawer--docked zone-drawer--ask" role="dialog" aria-label="Shuffle your library?">
+    <div className="zone-drawer zone-drawer--docked zone-drawer--ask" role="dialog" aria-label={`Shuffle ${library}?`}>
       <div className="zone-drawer__head">
-        <h3>Shuffle your library?</h3>
+        <h3>Shuffle {library}?</h3>
       </div>
-      <p className="zone-drawer__note">You searched your library. Most search effects shuffle it afterward.</p>
+      <p className="zone-drawer__note">You searched {library}. Most search effects shuffle it afterward.</p>
       <div className="zone-drawer__grid">
         <button type="button" className="zone-drawer__primary" onClick={onShuffle} autoFocus>
           Shuffle

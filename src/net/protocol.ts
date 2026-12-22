@@ -14,6 +14,7 @@
  */
 import { MANA_COLOR_KEYS, type ManaColorKey } from '../utils/colors'
 import { parseDraftMessage, type DraftMessage } from './draftProtocol'
+import { MAX_TABLE_COUNTERS, type TableCounter, type TableCounterOp } from './tableCounters'
 
 /** Bump when the wire shape changes incompatibly. Receivers reject other versions.
  *  v2: PublicBoard.commanderDamage changed from a single number (worst single source) to a
@@ -23,11 +24,12 @@ import { parseDraftMessage, type DraftMessage } from './draftProtocol'
  *  client would be refused at join anyway, so it is told it's on an incompatible version instead. */
 export const PROTOCOL_VERSION = 3
 
-/** 4-player Commander pod. VTT seats are 0..3; the host always takes seat 0. */
-export const MAX_PLAYERS = 4
-/** Draft rooms seat up to 6, as three 1v1 tables of two (seats 0-1, 2-3, 4-5) — the VTT's 2×2
- *  table is the only thing that caps a pod at 4. Seats 4 and 5 only ever exist in a draft room
- *  (see PeerConnection's maxPlayers). */
+/** Most players in one pod. The host always takes seat 0. The table is the usual four seats until
+ *  a fifth player joins, then six (see podLayout's podTable). */
+export const MAX_PLAYERS = 6
+/** Seats at the regular table, 0..3. Anyone past these needs the six-seat one. */
+export const REGULAR_TABLE_PLAYERS = 4
+/** Draft rooms seat up to 6, as three 1v1 tables of two (seats 0-1, 2-3, 4-5). */
 export const DRAFT_MAX_PLAYERS = 6
 export const HOST_SEAT = 0
 
@@ -61,7 +63,14 @@ export type CounterColor =
 
 /** An independent generic counter pile (loyalty, charge, poison, etc.) — a card can carry several
  *  of these at once, each its own color and signed running total. */
-export type CounterPile = { id: string; color: CounterColor; value: number }
+export type CounterPile = {
+  id: string
+  color: CounterColor
+  value: number
+  /** A planeswalker's loyalty, put on as it enters: shown as a plain number ("4", not "+4"). Kept
+   *  apart from `color` so a version that doesn't know it still shows an ordinary gold pile. */
+  loyalty?: boolean
+}
 
 /** An independent power/toughness counter pile (e.g. a +1/+1 or -1/-1 stack) — power and toughness
  *  move together within a pile, but a card can carry several differently-colored piles at once. */
@@ -100,6 +109,18 @@ export type PublicCard = {
    *  card's x/y stay seat-relative (see the type doc above) regardless of atSeat, so the
    *  renderer offsets by `seatOrigin(atSeat ?? board.seat)` instead of always `board.seat`. */
   atSeat?: Seat
+  /** The card this one is attached to (an Equipment, an Aura…), which may be on anyone's board.
+   *  Drawn tucked behind that card; x/y already follow it, for versions that don't know this. */
+  attachedTo?: string
+}
+
+/** What a player is looking through right now, so the table can see it. Never which cards. */
+export type ZoneActivity = {
+  zone: 'library' | 'graveyard' | 'exile'
+  what: 'search' | 'scry' | 'surveil' | 'cascade' | 'look' | 'bottom'
+  count?: number
+  /** Whose zone, when it isn't the player's own. */
+  seat?: Seat
 }
 
 /** Placeholder scryfallId sent in place of a face-down card's real identity — never a real
@@ -187,6 +208,10 @@ export type PublicBoard = {
    *  library. Sparse like counters/ptCounters: only nonzero colors are included, and the field
    *  is omitted entirely (not an all-zero object) once nothing's floating. */
   floatingMana?: Partial<Record<ManaColorKey, number>>
+  /** How many cards are left in the library: public, like a hand's size. */
+  libraryCount?: number
+  /** Present only while this player is searching, scrying or looking through a zone. */
+  activity?: ZoneActivity
 }
 
 /**
@@ -209,6 +234,9 @@ export type HelloMessage = {
   /** "I'm only here to watch": the host lets them in without a seat even if one is open. Draft
    *  match rooms only (see PeerConnection's `maxSpectators`); an older host ignores it. */
   watch?: boolean
+  /** "I can show a table of more than four." Versions up to 2.0 can't: they'd draw seats 4 and 5
+   *  on top of someone else's, so the host keeps the pod at four while anyone lacks this. */
+  bigTable?: boolean
 }
 /** Host → newly-joined guest: "you are `playerId`, seated at `seat`." `seat: null` — you're in
  *  the room but every seat is taken (a draft match room lets people wait for one: see
@@ -289,6 +317,8 @@ export type RelocateCardMessage = {
   x: number
   y: number
   atSeat?: Seat
+  /** Dropped onto this card, so attach it there (see PublicCard.attachedTo). */
+  attachTo?: string
 }
 
 /**
@@ -511,6 +541,68 @@ export type RadioMessage = {
   station: string | null
 }
 
+/** One change to the counters on a card. The same steps the owner's own clicks take. */
+export type CounterOp =
+  | { kind: 'add'; color: CounterColor }
+  | { kind: 'addPt'; color: CounterColor }
+  | { kind: 'adjust'; pileId: string; delta: number }
+  | { kind: 'adjustPt'; pileId: string; power: number; toughness: number }
+  | { kind: 'remove'; pileId: string }
+  | { kind: 'removePt'; pileId: string }
+  | { kind: 'paste'; counters: CounterPile[]; ptCounters: PtCounterPile[] }
+
+/** Directed: change the counters on a card on someone else's board. Any card, wherever it sits; the
+ *  owner's client applies it and everyone sees it in the owner's next STATE. */
+export type CardCountersMessage = {
+  type: 'CARD_COUNTERS'
+  v: number
+  toPlayerId: string
+  instanceId: string
+  op: CounterOp
+}
+
+/** Directed: "I'm searching your library" (`open`), or "I'm done", with `shuffle` to have it
+ *  shuffled. The owner answers with LIBRARY_CARDS, to that player only. */
+export type LibraryLookMessage = {
+  type: 'LIBRARY_LOOK'
+  v: number
+  toPlayerId: string
+  fromPlayerId: string
+  open: boolean
+  shuffle?: boolean
+}
+
+/** Directed: the owner's library, top card first, sent only to the player searching it and again
+ *  whenever it changes while they search. The one time library cards go to another player. */
+export type LibraryCardsMessage = {
+  type: 'LIBRARY_CARDS'
+  v: number
+  toPlayerId: string
+  fromPlayerId: string
+  cards: PublicPileCard[]
+}
+
+/** Directed: put a card found while searching someone's library somewhere. `take` moves it to the
+ *  searcher's battlefield under their control (at x/y); every other zone is the owner's own. */
+export type LibraryMoveMessage = {
+  type: 'LIBRARY_MOVE'
+  v: number
+  toPlayerId: string
+  fromPlayerId: string
+  instanceId: string
+  toZone: 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'library'
+  libraryPosition?: 'top' | 'bottom'
+  take?: { x: number; y: number }
+}
+
+/** Requests between two players that the host only passes along (see PeerConnection.sendRequest). */
+export type PlayerRequestMessage = CardCountersMessage | LibraryLookMessage | LibraryCardsMessage | LibraryMoveMessage
+
+/** Any client → host: change one of the table's counters (see tableCounters.ts). */
+export type TableCounterOpMessage = { type: 'TABLE_COUNTER_OP'; v: number; op: TableCounterOp }
+/** Host → everyone: the table's counters as they now stand. Replayed to anyone who joins. */
+export type TableCountersMessage = { type: 'TABLE_COUNTERS'; v: number; counters: TableCounter[] }
+
 export type NetMessage =
   | HelloMessage
   | WelcomeMessage
@@ -530,6 +622,9 @@ export type NetMessage =
   | HighlightMessage
   | ReactionMessage
   | RadioMessage
+  | PlayerRequestMessage
+  | TableCounterOpMessage
+  | TableCountersMessage
   | DraftMessage
 export type NetMessageType = NetMessage['type']
 
@@ -569,7 +664,7 @@ export function parseMessage(raw: unknown): ParseResult {
 
   switch (m.type) {
     case 'HELLO':
-      if (isNonEmptyString(m.playerId) && isNonEmptyString(m.key) && isString(m.name) && isString(m.deckFormat) && (m.watch === undefined || typeof m.watch === 'boolean')) {
+      if (isNonEmptyString(m.playerId) && isNonEmptyString(m.key) && isString(m.name) && isString(m.deckFormat) && (m.watch === undefined || typeof m.watch === 'boolean') && (m.bigTable === undefined || typeof m.bigTable === 'boolean')) {
         return { ok: true, msg: obj as HelloMessage }
       }
       return { ok: false, reason: 'malformed' }
@@ -593,7 +688,8 @@ export function parseMessage(raw: unknown): ParseResult {
         isNonEmptyString(m.instanceId) &&
         isFiniteNumber(m.x) &&
         isFiniteNumber(m.y) &&
-        (m.atSeat === undefined || isSeat(m.atSeat))
+        (m.atSeat === undefined || isSeat(m.atSeat)) &&
+        (m.attachTo === undefined || isNonEmptyString(m.attachTo))
       ) {
         return { ok: true, msg: obj as RelocateCardMessage }
       }
@@ -657,6 +753,37 @@ export function parseMessage(raw: unknown): ParseResult {
     case 'RADIO':
       if (m.station === null || isNonEmptyString(m.station)) return { ok: true, msg: obj as RadioMessage }
       return { ok: false, reason: 'malformed' }
+    case 'CARD_COUNTERS':
+      if (isNonEmptyString(m.toPlayerId) && isNonEmptyString(m.instanceId) && isCounterOp(m.op)) return { ok: true, msg: obj as CardCountersMessage }
+      return { ok: false, reason: 'malformed' }
+    case 'LIBRARY_LOOK':
+      if (isNonEmptyString(m.toPlayerId) && isNonEmptyString(m.fromPlayerId) && typeof m.open === 'boolean' && isOptionalBoolean(m.shuffle)) {
+        return { ok: true, msg: obj as LibraryLookMessage }
+      }
+      return { ok: false, reason: 'malformed' }
+    case 'LIBRARY_CARDS':
+      if (isNonEmptyString(m.toPlayerId) && isNonEmptyString(m.fromPlayerId) && isBoundedArray(m.cards, MAX_ZONE_CARDS, isPublicPileCard)) {
+        return { ok: true, msg: obj as LibraryCardsMessage }
+      }
+      return { ok: false, reason: 'malformed' }
+    case 'LIBRARY_MOVE':
+      if (
+        isNonEmptyString(m.toPlayerId) &&
+        isNonEmptyString(m.fromPlayerId) &&
+        isNonEmptyString(m.instanceId) &&
+        (m.toZone === 'hand' || m.toZone === 'battlefield' || m.toZone === 'graveyard' || m.toZone === 'exile' || m.toZone === 'library') &&
+        (m.libraryPosition === undefined || m.libraryPosition === 'top' || m.libraryPosition === 'bottom') &&
+        (m.take === undefined || isPoint(m.take))
+      ) {
+        return { ok: true, msg: obj as LibraryMoveMessage }
+      }
+      return { ok: false, reason: 'malformed' }
+    case 'TABLE_COUNTER_OP':
+      if (isTableCounterOp(m.op)) return { ok: true, msg: obj as TableCounterOpMessage }
+      return { ok: false, reason: 'malformed' }
+    case 'TABLE_COUNTERS':
+      if (isBoundedArray(m.counters, MAX_TABLE_COUNTERS, isTableCounter)) return { ok: true, msg: obj as TableCountersMessage }
+      return { ok: false, reason: 'malformed' }
     default:
       // Not a VTT message type — try draft mode's own vocabulary (see draftProtocol.ts)
       // before giving up. Kept as a sibling file/switch rather than folded in here so this
@@ -676,8 +803,9 @@ export function deserialize(raw: unknown): NetMessage | null {
 // Host is always 0. Guests fill in clockwise from there — 2 (directly above the
 // host), then 3, then 1 — matching podLayout's SEAT_GRID/TURN_ORDER (0 bottom-left,
 // 2 top-left, 3 top-right, 1 bottom-right), so the pod fills around the table in
-// the same order turns pass, not by jumping to the opposite corner first.
-export const SEAT_JOIN_ORDER: readonly Seat[] = [0, 2, 3, 1]
+// the same order turns pass, not by jumping to the opposite corner first. Seats 4 and 5 come last:
+// filling one is what turns the regular table into the six-seat one.
+export const SEAT_JOIN_ORDER: readonly Seat[] = [0, 2, 3, 1, 4, 5]
 
 /** A draft room's seats in order around the table — also the default order joiners fill them, so
  *  the first two players share table 1, the next two table 2, and so on. Players can then move to
@@ -849,6 +977,83 @@ const COUNTER_COLOR_IDS: readonly CounterColor[] = [
   'haste',
 ]
 
+function isOptionalBoolean(v: unknown): v is boolean | undefined {
+  return v === undefined || typeof v === 'boolean'
+}
+
+function isPoint(v: unknown): v is { x: number; y: number } {
+  if (typeof v !== 'object' || v === null) return false
+  const p = v as Record<string, unknown>
+  return isFiniteNumber(p.x) && isFiniteNumber(p.y)
+}
+
+function isCounterOp(v: unknown): v is CounterOp {
+  if (typeof v !== 'object' || v === null) return false
+  const op = v as Record<string, unknown>
+  switch (op.kind) {
+    case 'add':
+    case 'addPt':
+      return isCounterColor(op.color)
+    case 'adjust':
+      return isNonEmptyString(op.pileId) && isFiniteNumber(op.delta)
+    case 'adjustPt':
+      return isNonEmptyString(op.pileId) && isFiniteNumber(op.power) && isFiniteNumber(op.toughness)
+    case 'remove':
+    case 'removePt':
+      return isNonEmptyString(op.pileId)
+    case 'paste':
+      return isBoundedArray(op.counters, MAX_SMALL_LIST, isCounterPile) && isBoundedArray(op.ptCounters, MAX_SMALL_LIST, isPtCounterPile)
+    default:
+      return false
+  }
+}
+
+function isTableCounter(v: unknown): v is TableCounter {
+  if (!isPoint(v)) return false
+  const c = v as Record<string, unknown>
+  return isNonEmptyString(c.id) && isString(c.label) && isCounterColor(c.color) && isFiniteNumber(c.value) && isOptionalBoolean(c.eachTurn)
+}
+
+function isTableCounterOp(v: unknown): v is TableCounterOp {
+  if (typeof v !== 'object' || v === null) return false
+  const op = v as Record<string, unknown>
+  const optionalNumber = (n: unknown) => n === undefined || isFiniteNumber(n)
+  switch (op.kind) {
+    case 'add':
+      return isTableCounter(op.counter)
+    case 'adjust':
+      return isNonEmptyString(op.id) && isFiniteNumber(op.delta)
+    case 'edit':
+      return (
+        isNonEmptyString(op.id) &&
+        (op.label === undefined || isString(op.label)) &&
+        (op.color === undefined || isCounterColor(op.color)) &&
+        optionalNumber(op.value) &&
+        optionalNumber(op.x) &&
+        optionalNumber(op.y) &&
+        isOptionalBoolean(op.eachTurn)
+      )
+    case 'remove':
+      return isNonEmptyString(op.id)
+    case 'newTurn':
+    case 'zero':
+      return true
+    default:
+      return false
+  }
+}
+
+function isZoneActivity(v: unknown): v is ZoneActivity {
+  if (typeof v !== 'object' || v === null) return false
+  const a = v as Record<string, unknown>
+  return (
+    (a.zone === 'library' || a.zone === 'graveyard' || a.zone === 'exile') &&
+    ['search', 'scry', 'surveil', 'cascade', 'look', 'bottom'].includes(a.what as string) &&
+    (a.count === undefined || isFiniteNumber(a.count)) &&
+    (a.seat === undefined || isSeat(a.seat))
+  )
+}
+
 function isCounterColor(v: unknown): v is CounterColor {
   return typeof v === 'string' && (COUNTER_COLOR_IDS as readonly string[]).includes(v)
 }
@@ -856,7 +1061,7 @@ function isCounterColor(v: unknown): v is CounterColor {
 function isCounterPile(v: unknown): v is CounterPile {
   if (typeof v !== 'object' || v === null) return false
   const p = v as Record<string, unknown>
-  return isNonEmptyString(p.id) && isCounterColor(p.color) && isFiniteNumber(p.value)
+  return isNonEmptyString(p.id) && isCounterColor(p.color) && isFiniteNumber(p.value) && isOptionalBoolean(p.loyalty)
 }
 
 function isCounterPileArray(v: unknown): v is CounterPile[] | undefined {
@@ -899,7 +1104,8 @@ function isPublicCard(v: unknown): v is PublicCard {
     (c.isToken === undefined || typeof c.isToken === 'boolean') &&
     (c.ownerSeat === undefined || isSeat(c.ownerSeat)) &&
     (c.faceDown === undefined || typeof c.faceDown === 'boolean') &&
-    (c.atSeat === undefined || isSeat(c.atSeat))
+    (c.atSeat === undefined || isSeat(c.atSeat)) &&
+    (c.attachedTo === undefined || isNonEmptyString(c.attachedTo))
   )
 }
 
@@ -971,6 +1177,8 @@ function isPublicBoard(v: unknown): v is PublicBoard {
     (b.topOfLibrary === undefined || isPublicPileCard(b.topOfLibrary)) &&
     (b.battlefieldSkin === undefined || isString(b.battlefieldSkin)) &&
     (b.scooped === undefined || typeof b.scooped === 'boolean') &&
-    isFloatingMana(b.floatingMana)
+    isFloatingMana(b.floatingMana) &&
+    (b.libraryCount === undefined || isFiniteNumber(b.libraryCount)) &&
+    (b.activity === undefined || isZoneActivity(b.activity))
   )
 }

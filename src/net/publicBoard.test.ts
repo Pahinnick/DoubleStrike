@@ -237,3 +237,21 @@ describe('toPublicBoard', () => {
     expect(serialized).toContain('public-bf-card')
   })
 })
+
+describe('what the table is told', () => {
+  it('carries commander damage from all six seats', () => {
+    expect(toPublicBoard(state({ commanderDamage: { 0: 1, 4: 7, 5: 9 } }), identity).commanderDamage).toEqual({ 0: 1, 4: 7, 5: 9 })
+  })
+
+  it('says which zone is being looked through and how big the library is, never its cards', () => {
+    const s = state({ cards: [card({ instanceId: 'l1', scryfallId: 'secret-card', zone: 'library' })] })
+    const board = toPublicBoard(s, { ...identity, activity: { zone: 'library', what: 'scry', count: 1 } })
+    expect(board).toMatchObject({ libraryCount: 1, activity: { zone: 'library', what: 'scry', count: 1 } })
+    expect(JSON.stringify(board)).not.toContain('secret-card')
+  })
+
+  it('says which card another is attached to', () => {
+    const s = state({ cards: [card({ instanceId: 'e', scryfallId: 'sword', zone: 'battlefield', attachedTo: 'bear' })] })
+    expect(toPublicBoard(s, identity).battlefield[0].attachedTo).toBe('bear')
+  })
+})

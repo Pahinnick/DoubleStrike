@@ -19,15 +19,19 @@ import { isDismissableLayerOpen, useEscapeToClose } from '../../hooks/useEscapeT
 import { usePlaytestWindowMode } from '../../hooks/usePlaytestWindowMode'
 import { useProfileSettings } from '../../hooks/useProfileSettings'
 import { notifyInfo, notifyWarning } from '../../notifications'
-import { DRAFT_MAX_PLAYERS, FACE_DOWN_SCRYFALL_ID, draftMatchPlayerId, draftSeatOfMatchPlayer, type CounterPile, type PtCounterPile, type PublicBoard, type RollResult, type Seat } from '../../net/protocol'
+import { DRAFT_MAX_PLAYERS, REGULAR_TABLE_PLAYERS, FACE_DOWN_SCRYFALL_ID, draftMatchPlayerId, draftSeatOfMatchPlayer, type CounterPile, type CounterOp, type PlayerRequestMessage, type PtCounterPile, type PublicBoard, type PublicCard, type PublicPileCard, type RollResult, type Seat, type ZoneActivity, PROTOCOL_VERSION } from '../../net/protocol'
 import { toPublicBoard } from '../../net/publicBoard'
+import { applyTableCounterOp, MAX_TABLE_COUNTERS, type TableCounter, type TableCounterOp } from '../../net/tableCounters'
 import type { DraftMatchStatus } from '../../net/draftProtocol'
 import { useMultiplayer } from '../../net/useMultiplayer'
 import { useDeck } from '../../state/DeckContext'
 import { useProfiles } from '../../state/ProfileContext'
 import {
+  ATTACH_PEEK,
   buildStartingCards,
   gameReducer,
+  type GameAction,
+  type GameCard,
   type GameState,
   type GameZone,
   isOwnCommander,
@@ -38,7 +42,7 @@ import {
   zoneCards,
 } from '../../state/gameReducer'
 import type { Deck, FoilKind } from '../../state/types'
-import { isFlippableSnapshot } from '../../storage/cardCache'
+import { isFlippableSnapshot, printedLoyalty, type CardSnapshot } from '../../storage/cardCache'
 import { getSoloGameSave, saveSoloGameSave } from '../../storage/soloGameStorage'
 import { isPlaytestWindow, openDedicatedPlaytestWindow, requestSwitchToInlineAndClose } from '../../utils/playtestWindowBridge'
 import {
@@ -50,11 +54,12 @@ import {
 import { playCue, setSessionMuted } from '../../utils/sound'
 import ActionsTray, { type TrayAction } from './ActionsTray'
 import { isLandCard } from '../../engine/cardTypes'
+import { attachesWhenDropped, cardUnder, detachedSpot, landSpot, snapToNeighbours, type Spot } from './boardPlacement'
 import BattlefieldParticles, { type BattlefieldParticlesHandle } from './BattlefieldParticles'
 import CardContextMenu, { type ContextMenuAction } from '../shared/CardContextMenu'
 import ConfirmModal from '../shared/ConfirmModal'
 import { useTutorialContext } from '../shared/TutorialContext'
-import { COUNTER_COLORS, counterPileLabel, counterPileName, formatPtCounters, isKeywordCounter, KEYWORD_COUNTERS } from './counterFormat'
+import { COUNTER_COLORS, counterPileLabel, counterPileName, isKeywordCounter, KEYWORD_COUNTERS } from './counterFormat'
 import CounterPileStack from './CounterPileStack'
 import HandCardFan from './HandCardFan'
 import DeckManagerModal from '../deck/DeckManagerModal'
@@ -71,7 +76,7 @@ import NumberInputPrompt from './NumberInputPrompt'
 import { createPanKeys } from './panKeys'
 import PingMarker from './PingMarker'
 import PlaytestCard from './PlaytestCard'
-import { ALL_SEATS, buildSpinSequence, DUEL_SEATS, completesRound, nextActiveSeat, pickRandomSeat, SEAT_COLOR_NAMES, SEAT_COLORS, SEAT_GRID, seatOrigin, tableSize } from './podLayout'
+import { buildSpinSequence, DUEL_SEATS, DUEL_TABLE, completesRound, nextActiveSeat, pickRandomSeat, podTable, SEAT_COLOR_NAMES, SEAT_COLORS, seatAtPoint, seatOrigin, tableSize } from './podLayout'
 import PtCounterPileStack from './PtCounterPileStack'
 import ReactionMarker from './ReactionMarker'
 import ReactionsTray from './ReactionsTray'
@@ -81,11 +86,14 @@ import SettingsModal from '../settings/SettingsModal'
 import BattlefieldSkinLayer from './BattlefieldSkinLayer'
 import PlaymatGallery from './PlaymatGallery'
 import ShortcutsModal from './ShortcutsModal'
+import { TABLE_COUNTER_PRESETS, TABLE_COUNTER_SIZE } from './tableCounterPresets'
+import TableCounterToken from './TableCounterToken'
 import TableRadio from './TableRadio'
 import TokenPickerModal from './TokenPickerModal'
+import { describeActivity } from './zoneActivity'
 import ZoneDrawer, { ShuffleAsk, type ZoneDrawerAction } from './ZoneDrawer'
 import ZonePile from './ZonePile'
-import ZoneViewerModal from './ZoneViewerModal'
+import ZoneViewerModal, { type ViewerMove } from './ZoneViewerModal'
 import { drawsByTurn } from '../../engine/castability'
 import { collectDeckTokens } from '../../engine/deckTokens'
 import { UNCATEGORIZED_LABEL } from '../../engine/deckGrouping'
@@ -183,6 +191,10 @@ export type TableGame = {
   watchersOf: (room: string) => string[]
 }
 
+/** How long the six-seat table stays after a pod drops below five players: about how long a lost
+ *  player's automatic rejoin takes (see peerConnection's MAX_REJOIN_ATTEMPTS). */
+const BIG_TABLE_HOLD_MS = 30_000
+
 /** A draft match room: two seats facing each other, plus room for other drafters to wait in
  *  until a seat opens (see PeerConnection's maxSpectators). */
 const DUEL_ROOM = { maxPlayers: DUEL_SEATS.length, maxSpectators: DRAFT_MAX_PLAYERS - DUEL_SEATS.length, seatOrder: DUEL_SEATS }
@@ -206,18 +218,59 @@ function initGame(deck: Deck): GameState {
   })
 }
 
+/** The type line of the face that's showing. */
+function shownTypeLine(snapshot: CardSnapshot | undefined, back?: boolean): string {
+  const faces = snapshot?.card_faces
+  return (back ? faces?.[1]?.type_line : faces?.[0]?.type_line) ?? snapshot?.type_line ?? ''
+}
+
+/** The reducer step behind one counter change, whoever asked for it. */
+function counterAction(instanceId: string, op: CounterOp): GameAction {
+  switch (op.kind) {
+    case 'add':
+      return { type: 'ADD_COUNTER_PILE', instanceId, color: op.color }
+    case 'addPt':
+      return { type: 'ADD_PT_COUNTER_PILE', instanceId, color: op.color }
+    case 'adjust':
+      return { type: 'ADJUST_COUNTER_PILE', instanceId, pileId: op.pileId, delta: op.delta }
+    case 'adjustPt':
+      return { type: 'ADJUST_PT_COUNTER_PILE', instanceId, pileId: op.pileId, powerDelta: op.power, toughnessDelta: op.toughness }
+    case 'remove':
+      return { type: 'REMOVE_COUNTER_PILE', instanceId, pileId: op.pileId }
+    case 'removePt':
+      return { type: 'REMOVE_PT_COUNTER_PILE', instanceId, pileId: op.pileId }
+    case 'paste':
+      return { type: 'PASTE_COUNTER_PILES', instanceId, counters: op.counters, ptCounters: op.ptCounters }
+  }
+}
+
+/** A battlefield card with where it's drawn, whoever's board it's on. */
+type TableCard = {
+  instanceId: string
+  scryfallId: string
+  /** The player whose board it's on; null for ours. */
+  ownerId: string | null
+  /** Whose mat it's drawn on. x/y are relative to that mat. */
+  seat: Seat
+  x: number
+  y: number
+  attachedTo?: string
+  faceDown?: boolean
+  showBackFace?: boolean
+}
+
 /** The click half of flipping a double-faced card (F while hovering is the keyboard half). Its
  *  own small button rather than a click on the card itself, because a click on the card already
  *  means something everywhere it appears: tap on the battlefield, play from hand. Rendered as a
  *  sibling of the card inside the card's wrapper — the card is itself a <button>, and buttons
  *  can't nest. */
-function FlipFaceButton({ showingBack, onFlip }: { showingBack: boolean; onFlip: () => void }) {
+function FlipFaceButton({ showingBack, onFlip, label }: { showingBack: boolean; onFlip: () => void; /** For a button that turns to something other than the card's other face. */ label?: string }) {
   return (
     <button
       type="button"
       className="playtest-card__flip-button"
-      title={showingBack ? 'Flip to front (F)' : 'Flip to back (F)'}
-      aria-label={showingBack ? 'Flip to front face' : 'Flip to back face'}
+      title={label ?? (showingBack ? 'Flip to front (F)' : 'Flip to back (F)')}
+      aria-label={label ?? (showingBack ? 'Flip to front face' : 'Flip to back face')}
       // Not a drag handle and not a click on the table: keep both from starting underneath it.
       draggable={false}
       onMouseDown={(event) => event.stopPropagation()}
@@ -485,6 +538,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     deleteRemoteCard,
     returnRemoteCard,
     reclaimRemoteCard,
+    sendRequest,
+    tableCounters: podCounters,
+    tableCounterOp: podCounterOp,
   } = useMultiplayer(
     {
       playerId,
@@ -498,13 +554,13 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     // Another player's ping, relayed to us — just show it, nothing to broadcast back.
     (pingerId, name, x, y) => addPing(pingerId, name, x, y),
     // Another player repositioned one of our own cards — reposition it locally.
-    (card) => dispatchExternal({ type: 'RECEIVE_RELOCATED_CARD', instanceId: card.instanceId, x: card.x, y: card.y, atSeat: card.atSeat }),
+    (card) => dispatchExternal({ type: 'RECEIVE_RELOCATED_CARD', instanceId: card.instanceId, x: card.x, y: card.y, atSeat: card.atSeat, attachTo: card.attachTo }),
     // Another player tapped/untapped one of our own cards sitting on their board (a card they
     // took via relocate) — apply it locally; our next STATE broadcast shows everyone.
     (req) => dispatchExternal({ type: 'SET_TAPPED', instanceId: req.instanceId, tapped: req.tapped }),
     // Another player flipped one of our own cards sitting on their board (a card they took via
     // relocate) — apply it locally; our next STATE broadcast shows everyone.
-    (req) => dispatchExternal({ type: 'FLIP_CARD', instanceId: req.instanceId }),
+    (req) => dispatchExternal(flipAction(req.instanceId)),
     // Another player sent one of our own cards sitting on their board (a card they took via
     // relocate) to the graveyard — apply it locally; our next STATE broadcast shows everyone.
     // Only while it is still in play: the sender acted on a mirror of our board that can be a
@@ -553,7 +609,90 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       // Keep it if it couldn't be sent (mid-reconnect) — its owner can simply ask again.
       if (sent) dispatchExternal({ type: 'REMOVE_CARD', instanceId: card.instanceId })
     },
+    handlePlayerRequest,
   )
+
+  // Players searching our library right now. While anyone is, they get its cards (only them), again
+  // each time it changes.
+  const [librarySearchers, setLibrarySearchers] = useState<{ playerId: string; name: string }[]>([])
+  const librarySearchersRef = useRef(librarySearchers)
+  librarySearchersRef.current = librarySearchers
+  // Another player's library, while we search it. `cards` is null until they've sent it.
+  const [searchedLibrary, setSearchedLibrary] = useState<{ playerId: string; cards: PublicPileCard[] | null } | null>(null)
+
+  /** What another player asked of us, or sent us because we asked. */
+  function handlePlayerRequest(msg: PlayerRequestMessage) {
+    switch (msg.type) {
+      case 'CARD_COUNTERS':
+        if (isOnOwnBattlefield(msg.instanceId)) dispatchExternal(counterAction(msg.instanceId, msg.op))
+        return
+      case 'LIBRARY_CARDS':
+        setSearchedLibrary((cur) => (cur?.playerId === msg.fromPlayerId ? { ...cur, cards: msg.cards } : cur))
+        return
+      case 'LIBRARY_LOOK': {
+        const name = boards.get(msg.fromPlayerId)?.name || 'Another player'
+        if (msg.open) {
+          setLibrarySearchers((prev) => [...prev.filter((p) => p.playerId !== msg.fromPlayerId), { playerId: msg.fromPlayerId, name }])
+          notifyInfo(`${name} is searching your library.`)
+          return
+        }
+        if (!librarySearchersRef.current.some((p) => p.playerId === msg.fromPlayerId)) return
+        setLibrarySearchers((prev) => prev.filter((p) => p.playerId !== msg.fromPlayerId))
+        if (msg.shuffle) {
+          dispatchExternal({ type: 'SHUFFLE_LIBRARY', shuffledOrder: shuffle(zoneCards(stateRef.current, 'library').map((c) => c.instanceId)) })
+          playCue('shuffle')
+        }
+        notifyInfo(msg.shuffle ? `${name} finished searching and shuffled your library.` : `${name} finished searching your library.`)
+        return
+      }
+      case 'LIBRARY_MOVE': {
+        // Only for someone searching right now, and only a card that's still in the library.
+        if (!librarySearchersRef.current.some((p) => p.playerId === msg.fromPlayerId)) return
+        const card = stateRef.current.cards.find((c) => c.instanceId === msg.instanceId && c.zone === 'library')
+        if (!card) return
+        const name = snapshotFor(card.scryfallId)?.name ?? 'a card'
+        const who = boards.get(msg.fromPlayerId)?.name || 'Another player'
+        if (msg.take) {
+          const loyalty = printedLoyalty(snapshotFor(card.scryfallId))
+          const sent = giveCard(msg.fromPlayerId, {
+            instanceId: card.instanceId,
+            scryfallId: card.scryfallId,
+            ownerSeat: card.ownerSeat ?? mySeatResolved,
+            x: msg.take.x,
+            y: msg.take.y,
+            tapped: false,
+            counters: loyalty === undefined ? undefined : [{ id: crypto.randomUUID(), color: 'gold', value: loyalty, loyalty: true }],
+          })
+          if (!sent) return
+          dispatchExternal({ type: 'REMOVE_CARD', instanceId: card.instanceId })
+          notifyInfo(`${who} took ${name} from your library.`)
+          return
+        }
+        dispatchExternal({
+          type: 'MOVE_CARD',
+          instanceId: card.instanceId,
+          toZone: msg.toZone,
+          libraryPosition: msg.libraryPosition,
+          ...(msg.toZone === 'battlefield' ? playSpot(card) : {}),
+        })
+        notifyInfo(`${who} moved ${name} from your library.`)
+      }
+    }
+  }
+
+  // Counters lying on the table (storm count and the like). In a pod they're the room's; on your own
+  // they're kept here and saved with the game.
+  const [soloCounters, setSoloCounters] = useState<TableCounter[]>([])
+  const soloCountersRef = useRef(soloCounters)
+  soloCountersRef.current = soloCounters
+  const tableCounters = mpActive ? podCounters : soloCounters
+  function changeTableCounters(op: TableCounterOp) {
+    if (mpActive) podCounterOp(op)
+    else setSoloCounters((prev) => applyTableCounterOp(prev, op))
+  }
+  // What this player is looking through (their own zone or someone else's), for the table to see.
+  // Worked out further down, once the viewers' state exists.
+  const [activity, setActivity] = useState<ZoneActivity | undefined>(undefined)
   const [mpModalOpen, setMpModalOpen] = useState(false)
   // Honors the deck-editor header's "Multiplayer" button (see multiplayerEntryBridge) — jumps
   // straight to this modal on mount instead of requiring "Playtest" and "Multiplayer" as two
@@ -745,14 +884,14 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   useEffect(() => {
     if (!mpActive || mySeat === null) return
     const handle = window.setTimeout(() => {
-      broadcast(toPublicBoard(state, { playerId, name: playerName, seat: mySeat, battlefieldSkin }))
+      broadcast(toPublicBoard(state, { playerId, name: playerName, seat: mySeat, battlefieldSkin, activity }))
     }, BROADCAST_DEBOUNCE_MS)
     return () => window.clearTimeout(handle)
     // mpStatus is a dependency so that finishing a reconnect sends our board straight away. The
     // host forgets a dropped guest's board, and nothing else here changes across a rejoin, so
     // the returning player used to stay invisible — and skipped by Pass Turn — until their
     // next move or the next heartbeat.
-  }, [state, mySeat, mpActive, mpStatus, broadcast, playerId, playerName, battlefieldSkin])
+  }, [state, mySeat, mpActive, mpStatus, broadcast, playerId, playerName, battlefieldSkin, activity])
 
   // Also re-broadcast on a plain interval, regardless of whether our own state actually
   // changed. The wire protocol is meant to be "self-healing after a dropped packet" (every
@@ -771,10 +910,10 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   useEffect(() => {
     if (!mpActive || mySeat === null) return
     const handle = window.setInterval(() => {
-      broadcast(toPublicBoard(heartbeatStateRef.current, { playerId, name: playerName, seat: mySeat, battlefieldSkin }))
+      broadcast(toPublicBoard(heartbeatStateRef.current, { playerId, name: playerName, seat: mySeat, battlefieldSkin, activity }))
     }, BOARD_HEARTBEAT_MS)
     return () => window.clearInterval(handle)
-  }, [mpActive, mySeat, broadcast, playerId, playerName, battlefieldSkin])
+  }, [mpActive, mySeat, broadcast, playerId, playerName, battlefieldSkin, activity])
 
   // DEV-only "preview pod" seam: inject mock opponents so the shared-table layout
   // and camera can be exercised without a live connection (real P2P joining is
@@ -808,8 +947,6 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // Only a connected guest can move between inline and its own window mid-pod: it rejoins from the
   // new window under the same player id. The host's window holds the pod, so it can't move.
   const canCarryPodAcrossWindows = mpActive && mpRole === 'guest' && mpStatus === 'connected' && !!mpJoinedCode
-  // A draft match is a 1v1: just the two boards facing each other, not the 4-seat Commander pod.
-  const tableSeats: readonly Seat[] = tableGame ? DUEL_SEATS : ALL_SEATS
 
   // Adopt whatever station a real pod's host/other players have broadcast — covers both
   // someone else changing it and, via the host's cached replay on HELLO, a late joiner
@@ -837,6 +974,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // it has nothing to save — which keeps the freshly shuffled game Playtest opens with from
   // being written over a saved one before the resume below has had its say.
   const persistedStateRef = useRef(state)
+  const persistedCountersRef = useRef(soloCounters)
   // Which version of which deck that save is stamped with. A save only resumes while its stamp
   // still matches the deck (see SoloGameSave.deckUpdatedAt), and the deck's stamp moves without
   // the board changing — marking a card in the tray, renaming the deck from Switch Deck, another
@@ -848,8 +986,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const persistGame = useCallback((toSave: GameState) => {
     const current = autosaveDeckRef.current
     persistedStateRef.current = toSave
+    persistedCountersRef.current = soloCountersRef.current
     persistedDeckStampRef.current = { deckId: current.id, updatedAt: current.updatedAt }
-    void saveSoloGameSave(current.id, { state: toSave, deckUpdatedAt: current.updatedAt }).catch((err: unknown) =>
+    void saveSoloGameSave(current.id, { state: toSave, deckUpdatedAt: current.updatedAt, tableCounters: soloCountersRef.current }).catch((err: unknown) =>
       console.error('[playtest] failed to autosave the game', err),
     )
   }, [])
@@ -858,15 +997,15 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const isSaveStampStale = (current: { id: string; updatedAt: string }) =>
     persistedDeckStampRef.current.deckId === current.id && persistedDeckStampRef.current.updatedAt !== current.updatedAt
   useEffect(() => {
-    if (state === persistedStateRef.current && !isSaveStampStale({ id: deck.id, updatedAt: deck.updatedAt })) return
+    if (state === persistedStateRef.current && soloCounters === persistedCountersRef.current && !isSaveStampStale({ id: deck.id, updatedAt: deck.updatedAt })) return
     const handle = window.setTimeout(() => persistGame(state), SOLO_AUTOSAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(handle)
-  }, [state, deck.id, deck.updatedAt, persistGame])
+  }, [state, soloCounters, deck.id, deck.updatedAt, persistGame])
   // Leaving Playtest inside the debounce window used to cancel the pending save outright, so
   // the last action before Exit never reached storage. Write it on the way out instead.
   useEffect(() => {
     const flush = () => {
-      if (stateRef.current !== persistedStateRef.current || isSaveStampStale(autosaveDeckRef.current)) persistGame(stateRef.current)
+      if (stateRef.current !== persistedStateRef.current || soloCountersRef.current !== persistedCountersRef.current || isSaveStampStale(autosaveDeckRef.current)) persistGame(stateRef.current)
     }
     window.addEventListener('pagehide', flush)
     return () => {
@@ -894,7 +1033,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     if (inPod && mpJoinedCode && joinKey) requestPodRejoin(mpJoinedCode, playerId, joinKey)
     persistedStateRef.current = state
     persistedDeckStampRef.current = { deckId: deck.id, updatedAt: deck.updatedAt }
-    await saveSoloGameSave(deck.id, { state, deckUpdatedAt: deck.updatedAt })
+    await saveSoloGameSave(deck.id, { state, deckUpdatedAt: deck.updatedAt, tableCounters: soloCounters })
     if (isPlaytestWindow) {
       // We're the dedicated window switching to inline — hand off to the main window and close.
       requestSwitchToInlineAndClose()
@@ -907,15 +1046,40 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   }
 
   const mySeatResolved: Seat = mySeat ?? (mockBoards !== null ? mockMySeat : 0)
-  const myOrigin = inPod ? seatOrigin(mySeatResolved, CANVAS_W, CANVAS_H) : { x: 0, y: 0 }
-  const surface = inPod ? tableSize(CANVAS_W, CANVAS_H, tableSeats) : { width: CANVAS_W, height: CANVAS_H }
-  // A locally-seated top-row player's (seat 2/3) own view flips 180° so their own quadrant
+  const opponentBoards: PublicBoard[] = useMemo(() => mockBoards ?? [...boards.values()], [mockBoards, boards])
+  // The regular four-seat table, or six seats once a fifth player is in. Kept big for a moment
+  // after dropping below five, so one player's lost connection doesn't rearrange everyone's table
+  // and then put it back when they rejoin.
+  const isBigPod = opponentBoards.length + 1 > REGULAR_TABLE_PLAYERS
+  const [bigTableHeld, setBigTableHeld] = useState(false)
+  useEffect(() => {
+    if (isBigPod) {
+      setBigTableHeld(true)
+      return
+    }
+    const timer = window.setTimeout(() => setBigTableHeld(false), inPod ? BIG_TABLE_HOLD_MS : 0)
+    return () => window.clearTimeout(timer)
+  }, [isBigPod, inPod])
+  // A draft match is a 1v1: just the two boards facing each other, not a Commander pod.
+  const seatedKey = [mySeatResolved, ...opponentBoards.map((b) => b.seat)].sort().join('')
+  const table = useMemo(
+    () => (tableGame ? DUEL_TABLE : podTable([...seatedKey].map((s) => Number(s) as Seat), isBigPod || bigTableHeld)),
+    [tableGame, seatedKey, isBigPod, bigTableHeld],
+  )
+  const tableSeats = table.seats
+  const originOf = useCallback((seat: Seat) => seatOrigin(table, seat, CANVAS_W, CANVAS_H), [table])
+  /** The seat whose quadrant a card is drawn in: the one it's parked on (GameCard.atSeat), or its
+   *  own board's when that seat is no longer at the table. */
+  const shownSeat = (atSeat: Seat | undefined, home: Seat): Seat => (atSeat !== undefined && table.cells[atSeat] ? atSeat : home)
+  const myOrigin = inPod ? originOf(mySeatResolved) : { x: 0, y: 0 }
+  const surface = inPod ? tableSize(table, CANVAS_W, CANVAS_H) : { width: CANVAS_W, height: CANVAS_H }
+  // A locally-seated top-row player's own view flips 180° so their own quadrant
   // renders near the bottom of their screen — where a hand overlay and bottom-row seats
   // already sit — instead of feeling like they're facing away from the table. This is purely
   // a per-client rendering/input transform: every other player still sees the same unrotated
   // canonical table, and every stored/broadcast position (card x/y, pings) always stays
   // canonical — only `mirror` calls at render/input boundaries know about the flip.
-  const viewRotated = inPod && SEAT_GRID[mySeatResolved].row === 0
+  const viewRotated = inPod && table.cells[mySeatResolved]?.row === 0
   /** Canonical table-space <-> this client's own (possibly flipped) display space, for a box
    *  of the given size (0 for a bare point). A 180° point reflection about the table's center
    *  when `viewRotated` — self-inverse, so the same call converts canonical->display for
@@ -924,7 +1088,6 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     if (!viewRotated) return { x, y }
     return { x: surface.width - x - w, y: surface.height - y - h }
   }
-  const opponentBoards: PublicBoard[] = useMemo(() => mockBoards ?? [...boards.values()], [mockBoards, boards])
   // A card parked on another player's quadrant (GameCard.atSeat) only means something while that
   // quadrant exists. Out of a pod — the session ended, or a pod game was resumed solo — it was
   // still drawn a whole quadrant off the playmat and skipped by Untap, since the untap step
@@ -1135,7 +1298,17 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // dragged-away card naturally drops out of the rendered tray on its own: it's filtered against
   // the live `library` array below, and leaving the library removes it from that array entirely.
   const [peekedLibraryIds, setPeekedLibraryIds] = useState<string[]>([])
-  const [peek, setPeek] = useState<{ title: string; note?: string; entries: PeekEntry[]; shuffleBottom: boolean } | null>(null)
+  const [peek, setPeek] = useState<{ what: 'scry' | 'surveil' | 'cascade'; count?: number; title: string; note?: string; entries: PeekEntry[]; shuffleBottom: boolean } | null>(null)
+  /** A yes/no question put in front of something easy to regret (see askFirst). */
+  const [confirmAsk, setConfirmAsk] = useState<{ title: string; message: string; onYes: () => void } | null>(null)
+  /** After searching another player's library: whether to shuffle it. */
+  const [shuffleTheirs, setShuffleTheirs] = useState<{ playerId: string; name: string } | null>(null)
+  /** The "Table counter" menu, open at a click. */
+  const [counterMenu, setCounterMenu] = useState<{ x: number; y: number } | null>(null)
+  /** A custom counter just placed, waiting for its name. */
+  const [namingCounterId, setNamingCounterId] = useState<string | null>(null)
+  /** With partners, which commander the command zone is showing (null: the last one in it). */
+  const [shownCommanderId, setShownCommanderId] = useState<string | null>(null)
   const [tokenPickerOpen, setTokenPickerOpen] = useState(false)
   // Where to place the next token(s) picked from TokenPickerModal. Set from a right-click on
   // empty battlefield (see handleCanvasContextMenu); null means "opened from the Actions tray",
@@ -1154,7 +1327,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // of the camera-transformed surface — see computeDropPreview). One entry per moving card, so
   // a multi-select group drag previews all of them, not just the one actually grabbed. Cleared
   // on drop and on any dragend (including a cancelled drag, e.g. Esc or dropping outside a target).
-  const [dragPreview, setDragPreview] = useState<{ x: number; y: number; tapped: boolean }[] | null>(null)
+  const [dragPreview, setDragPreview] = useState<{ cards: { x: number; y: number; tapped: boolean }[]; hostId?: string } | null>(null)
   useEffect(() => {
     function clearPreview() {
       setDragPreview(null)
@@ -1279,14 +1452,14 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   const centerOnSeat = useCallback(
     (seat: Seat) => {
-      const o = seatOrigin(seat, CANVAS_W, CANVAS_H)
+      const o = originOf(seat)
       // Frame wherever this seat's quadrant actually renders on screen, not its canonical
       // slot — see `mirror`/`viewRotated` above (inlined here since this is memoized and
       // `mirror` itself isn't).
       const d = viewRotated ? { x: surface.width - o.x - CANVAS_W, y: surface.height - o.y - CANVAS_H } : o
       animateCameraTo(cameraForRegion(d.x, d.y, CANVAS_W, CANVAS_H, 1))
     },
-    [animateCameraTo, cameraForRegion, viewRotated, surface.width, surface.height],
+    [animateCameraTo, cameraForRegion, originOf, viewRotated, surface.width, surface.height],
   )
 
   const fitAll = useCallback(() => {
@@ -1329,6 +1502,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       // the table under this one's name, and autosave then stored them as this deck's game.
       clearUndoHistory()
       rawDispatch({ type: 'START_GAME', cards: buildStartingCards(deck), startingLife: startingLifeFor(deck) })
+      setSoloCounters((prev) => applyTableCounterOp(prev, { kind: 'zero' }))
       setSelectedIds(new Set())
       centerCamera()
     }
@@ -1348,6 +1522,10 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       const resumed = gameReducer(stateRef.current, { type: 'RESTORE_STATE', state: saved.state })
       persistedStateRef.current = resumed
       persistedDeckStampRef.current = { deckId: deck.id, updatedAt: saved.deckUpdatedAt }
+      if (saved.tableCounters) {
+        persistedCountersRef.current = saved.tableCounters
+        setSoloCounters(saved.tableCounters)
+      }
       rawDispatch({ type: 'RESTORE_STATE', state: resumed })
     })
     // deck.id is the trigger (see lastDeckIdRef); the rest of `deck` is read as of that moment.
@@ -1364,13 +1542,34 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // once the real seat lands; better to just wait for it (skipped entirely for the
   // mock-preview path, whose mockMySeat is never "not yet known").
   const seatPending = mpActive && mySeat === null
+  const centerOnSeatRef = useRef(centerOnSeat)
+  centerOnSeatRef.current = centerOnSeat
   useEffect(() => {
     if (seatPending) return
-    if (inPod) centerOnSeat(mySeatResolved)
+    if (inPod) centerOnSeatRef.current(mySeatResolved)
     else centerCamera()
-  }, [inPod, mySeatResolved, seatPending, centerOnSeat, centerCamera])
+  }, [inPod, mySeatResolved, seatPending, centerCamera])
 
-  // Pod camera hotkeys: 1–4 center on that seat; 0 fits the whole table. F used to be an alias
+  // The table changing shape mid-game (a fifth player arriving, or leaving) moves where our own
+  // mat is drawn, since a top-row player's view is flipped about the table's center. Move the
+  // camera by the same amount so nothing jumps; if it was already gliding somewhere, reframe.
+  const myShown = mirror(myOrigin.x, myOrigin.y, CANVAS_W, CANVAS_H)
+  const prevShownRef = useRef({ table, seat: mySeatResolved, inPod, ...myShown })
+  useLayoutEffect(() => {
+    const prev = prevShownRef.current
+    prevShownRef.current = { table, seat: mySeatResolved, inPod, ...myShown }
+    if (prev.table === table || !prev.inPod || !inPod || prev.seat !== mySeatResolved) return
+    if (cameraAnimRef.current !== null) {
+      centerOnSeatRef.current(mySeatResolved)
+      return
+    }
+    const dx = myShown.x - prev.x
+    const dy = myShown.y - prev.y
+    if (dx !== 0 || dy !== 0) setCamera((c) => ({ ...c, x: c.x - dx * c.zoom, y: c.y - dy * c.zoom }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- myShown follows from the table and seat
+  }, [table, mySeatResolved, inPod])
+
+  // Pod camera hotkeys: 1–6 center on that seat; 0 fits the whole table. F used to be an alias
   // for this too, but now means "flip a card" (see the F-key effect below) — freed up since 0
   // already covers fit-all on its own and doesn't need a second key sharing the job.
   useEffect(() => {
@@ -1380,9 +1579,10 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
         return
       }
-      if (event.key >= '1' && event.key <= '4') {
+      const seat = (Number(event.key) - 1) as Seat
+      if (event.key >= '1' && event.key <= '6' && tableSeats.includes(seat)) {
         event.preventDefault()
-        centerOnSeat((Number(event.key) - 1) as Seat)
+        centerOnSeat(seat)
       } else if (event.key === '0') {
         event.preventDefault()
         fitAll()
@@ -1390,7 +1590,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [inPod, centerOnSeat, fitAll])
+  }, [inPod, tableSeats, centerOnSeat, fitAll])
 
   // WASD: continuous camera pan while held, game-style — not gated by inPod, useful solo too.
   // Same direction convention as the mouse drag-pan in handleCanvasMouseDown (dragging the
@@ -1591,8 +1791,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       // fetch that id.
       if (board.topOfLibrary) ids.add(board.topOfLibrary.scryfallId)
     }
+    for (const c of searchedLibrary?.cards ?? []) ids.add(c.scryfallId)
     return [...ids]
-  }, [state.cards, boards, mockBoards])
+  }, [state.cards, boards, mockBoards, searchedLibrary])
   const [snapshots] = useCardSnapshots(uniqueIds)
 
   // Distinct tokens the deck's cards can make (from their Scryfall `related_tokens`), for the picker.
@@ -1619,6 +1820,227 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const peekedLibraryCards = library.filter((c) => peekedLibraryIds.includes(c.instanceId))
   const hand = zoneCards(state, 'hand')
   const battlefield = zoneCards(state, 'battlefield')
+
+  // Every card in play, whoever's board it's on, and which cards are attached to which.
+  const tableCards: TableCard[] = [
+    ...battlefield.map((c) => toTableCard(c, null, mySeatResolved)),
+    ...(inPod ? opponentBoards : []).flatMap((b) => b.battlefield.map((c) => toTableCard(c, b.playerId, b.seat))),
+  ]
+  const tableCardById = new Map(tableCards.map((c) => [c.instanceId, c]))
+  function toTableCard(c: GameCard | PublicCard, ownerId: string | null, home: Seat): TableCard {
+    return {
+      instanceId: c.instanceId,
+      scryfallId: c.scryfallId,
+      ownerId,
+      seat: inPod ? shownSeat(c.atSeat, home) : home,
+      x: c.x ?? 0,
+      y: c.y ?? 0,
+      attachedTo: c.attachedTo,
+      faceDown: c.faceDown,
+      showBackFace: c.showBackFace,
+    }
+  }
+  /** The card this one is attached to and how far back it sits: 0 is right behind that card. Its
+   *  owner's own attachments sit nearest, then everyone else's. */
+  const attachments = new Map<string, { host: TableCard; index: number }>()
+  const perHost = new Map<string, number>()
+  for (const own of [true, false]) {
+    for (const card of [...tableCards].reverse()) {
+      const host = card.attachedTo !== undefined ? tableCardById.get(card.attachedTo) : undefined
+      if (!host || host.instanceId === card.instanceId || host.attachedTo !== undefined || (host.ownerId === card.ownerId) !== own) continue
+      const index = perHost.get(host.instanceId) ?? 0
+      perHost.set(host.instanceId, index + 1)
+      attachments.set(card.instanceId, { host, index })
+    }
+  }
+  /** Attached to a card on someone else's board, so it has to be drawn before both boards' cards to
+   *  end up behind it. */
+  const drawnUnder = (instanceId: string) => {
+    const at = attachments.get(instanceId)
+    return at !== undefined && at.host.ownerId !== tableCardById.get(instanceId)?.ownerId
+  }
+  /** Where a card is drawn in this player's view. An attached card peeks out above the card it's on
+   *  as THIS player sees it, whichever way round their view of the table is. */
+  function shownAt(instanceId: string): Spot {
+    const card = tableCardById.get(instanceId)!
+    const at = attachments.get(instanceId)
+    const base = at?.host ?? card
+    const origin = inPod ? originOf(base.seat) : myOrigin
+    const pos = mirror(base.x + origin.x, base.y + origin.y, cardW, cardH)
+    return at ? { x: pos.x, y: pos.y - ATTACH_PEEK * (at.index + 1) } : pos
+  }
+  // Our cards attached to another player's card: keep our copy of their place up to date (their
+  // position on the wire), and let them go if that card has left the table. A dropped connection
+  // empties the other boards for a moment, so give it a few seconds first.
+  const following = battlefield
+    .filter((c) => attachments.has(c.instanceId) && attachments.get(c.instanceId)!.host.ownerId !== null)
+    .map((c) => {
+      const { host, index } = attachments.get(c.instanceId)!
+      return { instanceId: c.instanceId, x: host.x, y: Math.max(0, host.y - ATTACH_PEEK * (index + 1)), atSeat: host.seat === mySeatResolved ? undefined : host.seat }
+    })
+    .filter((p) => {
+      const c = tableCardById.get(p.instanceId)!
+      return c.x !== p.x || c.y !== p.y || (c.seat === mySeatResolved ? undefined : c.seat) !== p.atSeat
+    })
+  const followingKey = JSON.stringify(following)
+  useEffect(() => {
+    if (followingKey !== '[]') dispatchExternal({ type: 'FOLLOW_HOSTS', positions: JSON.parse(followingKey) as typeof following })
+  }, [followingKey, dispatchExternal])
+  const strayKey = battlefield.filter((c) => c.attachedTo !== undefined && !tableCardById.has(c.attachedTo)).map((c) => c.instanceId).join(',')
+  useEffect(() => {
+    if (!strayKey) return
+    const timer = window.setTimeout(() => {
+      for (const instanceId of strayKey.split(',')) dispatchExternal({ type: 'DETACH_CARD', instanceId })
+    }, inPod ? 4000 : 0)
+    return () => window.clearTimeout(timer)
+  }, [strayKey, inPod, dispatchExternal])
+
+  // Tell the table what we're looking through (see PublicBoard.activity).
+  const seatOfPlayer = (id: string) => opponentBoards.find((b) => b.playerId === id)?.seat
+  const nowDoing: ZoneActivity | undefined = peek
+    ? { zone: 'library', what: peek.what, count: peek.count }
+    : searchedLibrary
+      ? { zone: 'library', what: 'search', seat: seatOfPlayer(searchedLibrary.playerId) }
+      : bottomViewerCount !== null
+        ? { zone: 'library', what: 'bottom', count: bottomViewerCount }
+        : viewerZone
+          ? { zone: viewerZone, what: viewerZone === 'library' ? 'search' : 'look' }
+          : peekedLibraryCards.length > 0
+            ? { zone: 'library', what: 'look', count: peekedLibraryCards.length }
+            : oppZoneView && oppZoneView.zone !== 'hand'
+              ? { zone: oppZoneView.zone, what: 'look', seat: seatOfPlayer(oppZoneView.playerId) }
+              : undefined
+  const nowDoingKey = nowDoing ? JSON.stringify(nowDoing) : ''
+  useEffect(() => {
+    setActivity(nowDoingKey ? (JSON.parse(nowDoingKey) as ZoneActivity) : undefined)
+  }, [nowDoingKey])
+  /** Who is looking through a seat's zones, and how: its own player, or anyone else. */
+  function activityAt(seat: Seat): { zone: ZoneActivity['zone']; text: string }[] {
+    const found: { zone: ZoneActivity['zone']; text: string }[] = []
+    for (const board of opponentBoards) {
+      if (board.activity && (board.activity.seat ?? board.seat) === seat) {
+        found.push({ zone: board.activity.zone, text: describeActivity(board.activity, board.seat === seat ? undefined : board.name) })
+      }
+    }
+    if (nowDoing?.seat === seat && seat !== mySeatResolved) found.push({ zone: nowDoing.zone, text: describeActivity(nowDoing, 'You') })
+    return found
+  }
+  const myPileActivity = (zone: PileZone) => activityAt(mySeatResolved).find((a) => a.zone === zone)?.text
+
+  // Send our library to whoever is searching it, now and whenever it changes under them.
+  const libraryKey = library.map((c) => c.instanceId).join(',')
+  useEffect(() => {
+    for (const { playerId: toPlayerId } of librarySearchers) {
+      const cards = zoneCards(stateRef.current, 'library').map(({ instanceId, scryfallId }) => ({ instanceId, scryfallId }))
+      sendRequest({ type: 'LIBRARY_CARDS', v: PROTOCOL_VERSION, toPlayerId, fromPlayerId: playerId, cards })
+    }
+  }, [librarySearchers, libraryKey, playerId, sendRequest])
+  // Either side leaving ends the search.
+  useEffect(() => {
+    setLibrarySearchers((prev) => (prev.every((p) => boards.has(p.playerId)) ? prev : prev.filter((p) => boards.has(p.playerId))))
+    setSearchedLibrary((cur) => (cur && !boards.has(cur.playerId) ? null : cur))
+  }, [boards])
+
+  function searchLibraryOf(board: PublicBoard) {
+    askFirst(`Search ${board.name}'s library?`, `You'll see every card in it. ${board.name} and the rest of the table are told you're searching.`, () => {
+      setSearchedLibrary({ playerId: board.playerId, cards: null })
+      sendRequest({ type: 'LIBRARY_LOOK', v: PROTOCOL_VERSION, toPlayerId: board.playerId, fromPlayerId: playerId, open: true })
+    })
+  }
+  function endLibrarySearch(toPlayerId: string, shuffleIt: boolean) {
+    sendRequest({ type: 'LIBRARY_LOOK', v: PROTOCOL_VERSION, toPlayerId, fromPlayerId: playerId, open: false, shuffle: shuffleIt })
+  }
+  /** Where a card found in another player's library can go. */
+  function theirLibraryMoves(toPlayerId: string): ViewerMove[] {
+    const move = (toZone: 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'library', extra: { libraryPosition?: 'top' | 'bottom' } = {}) => (instanceId: string) =>
+      sendRequest({ type: 'LIBRARY_MOVE', v: PROTOCOL_VERSION, toPlayerId, fromPlayerId: playerId, instanceId, toZone, ...extra })
+    return [
+      { label: 'Take', title: 'Onto your battlefield, under your control', run: (instanceId) => sendRequest({ type: 'LIBRARY_MOVE', v: PROTOCOL_VERSION, toPlayerId, fromPlayerId: playerId, instanceId, toZone: 'battlefield', take: autoPosition() }) },
+      { label: 'Their hand', run: move('hand') },
+      { label: 'Their field', run: move('battlefield') },
+      { label: 'Graveyard', run: move('graveyard') },
+      { label: 'Exile', run: move('exile') },
+      { label: 'Top', title: 'Top of their library', run: move('library', { libraryPosition: 'top' }) },
+      { label: 'Bottom', title: 'Bottom of their library', run: move('library', { libraryPosition: 'bottom' }) },
+    ]
+  }
+
+  /** Puts a yes/no question in front of something that's easy to click by accident. */
+  function askFirst(title: string, message: string, onYes: () => void) {
+    setConfirmAsk({ title, message, onYes })
+  }
+  /** Looking at your own top card shows you hidden information, so turning it on asks first. */
+  function toggleKeepTopVisible() {
+    if (state.revealTopOfLibrary) dispatch({ type: 'TOGGLE_REVEAL_TOP' })
+    else askFirst('Keep your top card visible?', "You'll see the top card of your library until you turn this off. Only you can see it.", () => dispatch({ type: 'TOGGLE_REVEAL_TOP' }))
+  }
+
+  /** Changes the counters on any card in play. Ours directly; another player's by asking them. */
+  function changeCounters(card: { instanceId: string; ownerId: string | null }, op: CounterOp) {
+    if (card.ownerId === null) dispatch(counterAction(card.instanceId, op))
+    else if (mpActive) sendRequest({ type: 'CARD_COUNTERS', v: PROTOCOL_VERSION, toPlayerId: card.ownerId, instanceId: card.instanceId, op })
+  }
+  /** The counter chips' clicks, for any card. */
+  function counterHandlers(card: { instanceId: string; ownerId: string | null }, piles: readonly CounterPile[] | undefined) {
+    return {
+      onAdjust: (pileId: string, delta: number) => {
+        // A keyword marker (Flying, Hexproof…) is there or it isn't: taking the last one off
+        // removes the chip, where it used to read "FLY×0" and then "FLY×-1".
+        const pile = piles?.find((p) => p.id === pileId)
+        if (pile && isKeywordCounter(pile.color) && pile.value + delta <= 0) changeCounters(card, { kind: 'remove', pileId })
+        else changeCounters(card, { kind: 'adjust', pileId, delta })
+      },
+      onRemove: (pileId: string) => changeCounters(card, { kind: 'remove', pileId }),
+    }
+  }
+  function ptHandlers(card: { instanceId: string; ownerId: string | null }) {
+    return {
+      onAdjust: (pileId: string, power: number, toughness: number) => changeCounters(card, { kind: 'adjustPt', pileId, power, toughness }),
+      onRemove: (pileId: string) => changeCounters(card, { kind: 'removePt', pileId }),
+    }
+  }
+  /** The "Add … Counter" rows of a card's right-click menu. */
+  function addCounterActions(add: (op: CounterOp) => void): ContextMenuAction[] {
+    return [
+      { label: 'Add Counter', submenu: COUNTER_COLORS.map((c) => ({ label: c.label, onSelect: () => add({ kind: 'add', color: c.id }) })) },
+      { label: 'Add Keyword Counter', submenu: KEYWORD_COUNTERS.map((k) => ({ label: k.label, onSelect: () => add({ kind: 'add', color: k.id }) })) },
+      { label: 'Add Power/Toughness Counter', submenu: COUNTER_COLORS.map((c) => ({ label: c.label, onSelect: () => add({ kind: 'addPt', color: c.id }) })) },
+    ]
+  }
+
+  /** Puts a new counter on the table, near the middle of what's on screen and clear of the others. */
+  function placeTableCounter(preset: Pick<TableCounter, 'label' | 'color' | 'eachTurn'>, name = false) {
+    const view = viewportRef.current?.getBoundingClientRect()
+    if (!view) return
+    if (tableCounters.length >= MAX_TABLE_COUNTERS) {
+      notifyWarning('The table is full of counters. Remove one first.')
+      return
+    }
+    const { w, h } = TABLE_COUNTER_SIZE
+    const middle = surfacePointAt(view.left + view.width / 2, view.top + view.height * 0.3)!
+    let x = middle.x - w / 2
+    const y = middle.y - h / 2
+    while (tableCounters.some((c) => Math.abs(c.x - x) < w && Math.abs(c.y - y) < h)) x += w + 8
+    const id = crypto.randomUUID()
+    if (name) setNamingCounterId(id)
+    changeTableCounters({ kind: 'add', counter: { id, value: 0, ...preset, ...clampCounter(x, y) } })
+  }
+  function clampCounter(x: number, y: number): Spot {
+    return {
+      x: Math.min(Math.max(x, 0), surface.width - TABLE_COUNTER_SIZE.w),
+      y: Math.min(Math.max(y, 0), surface.height - TABLE_COUNTER_SIZE.h),
+    }
+  }
+  // Opening a pod from a solo game brings the counters on your table along, onto your own mat.
+  const carriedCountersRef = useRef(false)
+  useEffect(() => {
+    if (mpStatus !== 'connected') carriedCountersRef.current = false
+    else if (mpRole === 'host' && !carriedCountersRef.current) {
+      carriedCountersRef.current = true
+      const origin = originOf(mySeatResolved)
+      for (const c of soloCountersRef.current) podCounterOp({ kind: 'add', counter: { ...c, x: c.x + origin.x, y: c.y + origin.y } })
+    }
+  }, [mpStatus, mpRole, originOf, mySeatResolved, podCounterOp])
   // Whether the hand fan is too wide for its row to show every card at once — see
   // .playtest__hand-cards.is-overflowing's doc for why this is a class toggle rather than a
   // permanently-scrollable row. Rechecked whenever the hand's own size changes (a card
@@ -1696,9 +2118,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   // landed on. `x`/`y` are already stored relative to that effective seat's own origin (same
   // convention the battlefield-card render loops above use), so no extra translation needed.
   const allSeatedCards: { atOrigin: Seat; x: number; y: number; tapped: boolean }[] = [
-    ...battlefield.map((c) => ({ atOrigin: c.atSeat ?? mySeatResolved, x: c.x ?? 0, y: c.y ?? 0, tapped: !!c.tapped })),
+    ...battlefield.map((c) => ({ atOrigin: shownSeat(c.atSeat, mySeatResolved), x: c.x ?? 0, y: c.y ?? 0, tapped: !!c.tapped })),
     ...opponentBoards.flatMap((board) =>
-      board.battlefield.map((pc) => ({ atOrigin: pc.atSeat ?? board.seat, x: pc.x, y: pc.y, tapped: !!pc.tapped })),
+      board.battlefield.map((pc) => ({ atOrigin: shownSeat(pc.atSeat, board.seat), x: pc.x, y: pc.y, tapped: !!pc.tapped })),
     ),
   ]
   const pointsForSeat = (seat: Seat) =>
@@ -1719,7 +2141,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         ...opponentBoards.map((board) => ({
           key: `skin-${board.seat}`,
           seat: board.seat,
-          origin: seatOrigin(board.seat, CANVAS_W, CANVAS_H),
+          origin: originOf(board.seat),
           skin: normalizeBattlefieldSkin(board.battlefieldSkin),
           points: pointsForSeat(board.seat),
           mana: board.floatingMana,
@@ -1861,7 +2283,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
    *  middle of the view rather than off toward an edge. */
   /** `taken`: spots already handed out in this same batch (playing several cards at once), which
    *  the battlefield doesn't show yet because nothing has re-rendered between the dispatches. */
-  function autoPosition(taken: { x: number; y: number }[] = []): { x: number; y: number } {
+  function autoPosition(taken: Spot[] = []): Spot {
     const cols = 6
     const stepX = cardW + 14
     const blockW = cols * stepX
@@ -1870,14 +2292,15 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     // The first slot nothing is sitting on, not slot number battlefield.length: once any card
     // had left play that count pointed at a slot still in use, and the new card landed exactly
     // on top of the one already there, hiding it completely.
-    const inOwnQuadrant = battlefield.filter((c) => c.atSeat === undefined)
-    const isFree = (p: { x: number; y: number }) =>
-      !inOwnQuadrant.some((c) => Math.abs((c.x ?? 0) - p.x) < 12 && Math.abs((c.y ?? 0) - p.y) < 12) &&
-      !taken.some((t) => Math.abs(t.x - p.x) < 12 && Math.abs(t.y - p.y) < 12)
+    const used = [...spotsOnMyMat(), ...taken]
+    const isClear = (p: Spot, dx: number, dy: number) => !used.some((c) => Math.abs(c.x - p.x) < dx && Math.abs(c.y - p.y) < dy)
     const slotCount = cols * 6
-    for (let n = 0; n < slotCount; n++) {
-      const candidate = slot(n)
-      if (isFree(candidate)) return candidate
+    // A properly clear place first; on a crowded mat, any that isn't exactly on top of a card.
+    for (const [dx, dy] of [[cardW / 2, cardH / 2], [12, 12]]) {
+      for (let n = 0; n < slotCount; n++) {
+        const candidate = slot(n)
+        if (isClear(candidate, dx, dy)) return candidate
+      }
     }
     // Every slot is taken: step off the last one so the new card at least shows.
     const last = slot(battlefield.length % slotCount)
@@ -1885,9 +2308,24 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     return clampToCanvas(last.x + 18 + overflow * 6, last.y + 18 + overflow * 6)
   }
 
+  /** The cards lying on our mat, whoever's they are, leaving out ones tucked behind another. */
+  function spotsOnMyMat(): Spot[] {
+    return tableCards.filter((c) => c.seat === mySeatResolved && !attachments.has(c.instanceId))
+  }
+
+  /** Where a card played without being dragged goes: a land to the row along the bottom of your mat,
+   *  anything else to the first clear place above it. With the loyalty a planeswalker enters with. */
+  function playSpot(card: GameCard, taken: Spot[] = []): Spot & { loyalty?: number } {
+    const isLand = /\bLand\b/.test(shownTypeLine(snapshotFor(card.scryfallId), card.showBackFace))
+    const row = isLand ? landSpot([...spotsOnMyMat(), ...taken], { w: cardW, h: cardH }, { w: CANVAS_W, h: CANVAS_H }, viewRotated) : null
+    const { x, y } = row ?? autoPosition(taken)
+    return { x, y, loyalty: printedLoyalty(snapshotFor(card.scryfallId), card.showBackFace) }
+  }
+
   function playToBattlefield(instanceId: string) {
-    const { x, y } = autoPosition()
-    dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', x, y })
+    const card = stateRef.current.cards.find((c) => c.instanceId === instanceId)
+    if (!card) return
+    dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', ...playSpot(card) })
     playCue('play-card')
   }
 
@@ -1895,9 +2333,11 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   function playManyToBattlefield(instanceIds: string[]) {
     const taken: { x: number; y: number }[] = []
     for (const instanceId of instanceIds) {
-      const spot = autoPosition(taken)
+      const card = hand.find((c) => c.instanceId === instanceId)
+      if (!card) continue
+      const spot = playSpot(card, taken)
       taken.push(spot)
-      dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', x: spot.x, y: spot.y })
+      dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', ...spot })
     }
     setSelectedIds(new Set())
     playCue('play-card')
@@ -1994,7 +2434,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   function createToken(source: (typeof battlefield)[number]) {
     const { x, y } = clampToCanvas((source.x ?? 0) + 16, (source.y ?? 0) + 16)
-    dispatch({ type: 'CREATE_TOKEN', sourceInstanceId: source.instanceId, x, y })
+    dispatch({ type: 'CREATE_TOKEN', sourceInstanceId: source.instanceId, x, y, loyalty: printedLoyalty(snapshotFor(source.scryfallId), source.showBackFace) })
     playCue('create-token')
   }
 
@@ -2137,6 +2577,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   function handleNextTurn() {
     dispatch({ type: 'NEXT_TURN', toSide: handDrawSide })
+    if (!inPod) changeTableCounters({ kind: 'newTurn' })
     untapForeignCardsOnMyBoard()
   }
 
@@ -2156,33 +2597,24 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     return targets
   }
 
+  /** Takes a card of ours off the one it's attached to and puts it down beside it, on the same mat. */
+  function detachCard(instanceId: string, taken: Spot[] = []): Spot {
+    const host = attachments.get(instanceId)?.host
+    const card = tableCardById.get(instanceId)!
+    const near = host ?? card
+    const others = tableCards.filter((c) => c.seat === near.seat && !attachments.has(c.instanceId))
+    const spot = detachedSpot(near, [...others, ...taken], { w: cardW, h: cardH }, { w: CANVAS_W, h: CANVAS_H })
+    dispatch({ type: 'DETACH_CARD', instanceId, ...spot })
+    return spot
+  }
+
   function battlefieldCardActions(gameCard: (typeof battlefield)[number]): ContextMenuAction[] {
     const snapshot = snapshotFor(gameCard.scryfallId)
     // No Tap row: a click on the card already taps it. (A multi-selection's menu keeps "Tap all",
     // where it's the one way to tap the whole group from the menu.)
     const actions: ContextMenuAction[] = [
       { label: 'Clone as Token', onSelect: () => createToken(gameCard) },
-      {
-        label: 'Add Counter',
-        submenu: COUNTER_COLORS.map((c) => ({
-          label: c.label,
-          onSelect: () => dispatch({ type: 'ADD_COUNTER_PILE', instanceId: gameCard.instanceId, color: c.id }),
-        })),
-      },
-      {
-        label: 'Add Keyword Counter',
-        submenu: KEYWORD_COUNTERS.map((k) => ({
-          label: k.label,
-          onSelect: () => dispatch({ type: 'ADD_COUNTER_PILE', instanceId: gameCard.instanceId, color: k.id }),
-        })),
-      },
-      {
-        label: 'Add Power/Toughness Counter',
-        submenu: COUNTER_COLORS.map((c) => ({
-          label: c.label,
-          onSelect: () => dispatch({ type: 'ADD_PT_COUNTER_PILE', instanceId: gameCard.instanceId, color: c.id }),
-        })),
-      },
+      ...addCounterActions((op) => changeCounters({ instanceId: gameCard.instanceId, ownerId: null }, op)),
     ]
     // Copy/paste a whole counter layout, for stamping the same setup onto several cards without
     // rebuilding it by hand each time (Ctrl+C / Ctrl+V over a card do the same). Each only
@@ -2194,10 +2626,31 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     if (counterClipboard) {
       actions.push({ label: 'Paste Counters', onSelect: () => pasteCounters(gameCard.instanceId) })
     }
+    // What this card makes, its emblem included, without looking through the whole deck's tokens.
+    const makes = snapshot?.related_tokens ?? []
+    if (makes.length > 0 && !gameCard.faceDown) {
+      actions.push({
+        label: 'Create Token',
+        submenu: makes.map((token) => ({ label: token.name, onSelect: () => copyCardAsToken(token.id) })),
+      })
+    }
+    if (gameCard.attachedTo !== undefined) {
+      actions.push({ label: 'Unattach', onSelect: () => detachCard(gameCard.instanceId) })
+    }
+    const attachedHere = battlefield.filter((c) => c.attachedTo === gameCard.instanceId)
+    if (attachedHere.length > 0) {
+      actions.push({
+        label: attachedHere.length === 1 ? `Unattach ${snapshotFor(attachedHere[0].scryfallId)?.name ?? 'card'}` : `Unattach all ${attachedHere.length}`,
+        onSelect: () => {
+          const taken: Spot[] = []
+          for (const c of attachedHere) taken.push(detachCard(c.instanceId, taken))
+        },
+      })
+    }
     if (snapshot && isFlippableSnapshot(snapshot)) {
       actions.push({
         label: gameCard.showBackFace ? 'Flip to Front' : 'Flip to Back',
-        onSelect: () => dispatch({ type: 'FLIP_CARD', instanceId: gameCard.instanceId }),
+        onSelect: () => dispatch(flipAction(gameCard.instanceId)),
       })
     }
     actions.push({
@@ -2308,7 +2761,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       actions.push({
         label: `Flip ${flippable.length === n ? `all ${n}` : `the ${flippable.length} double-faced`}`,
         onSelect: () => {
-          for (const c of flippable) dispatch({ type: 'FLIP_CARD', instanceId: c.instanceId })
+          for (const c of flippable) dispatch(flipAction(c.instanceId))
         },
       })
     }
@@ -2330,15 +2783,26 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     return actions
   }
 
-  /** Right-click menu for a card sitting in hand (see #35/#36) — hand cards otherwise only
-   *  support a plain click (playToBattlefield). Deliberately just these two actions: Look Up
-   *  Rulings needs no zone change, and playing face down is a distinct action from the plain
-   *  click, not a toggle applied after playing normally. */
+  /** Right-click menu for a card in hand (a plain click plays it). The library rows take the whole
+   *  selection along when the card is part of one. */
   function handCardActions(gameCard: (typeof hand)[number]): ContextMenuAction[] {
+    const selected = selectedIds.has(gameCard.instanceId) ? hand.filter((c) => selectedIds.has(c.instanceId)) : []
+    const cards = selected.length > 1 ? selected : [gameCard]
+    const some = cards.length > 1 ? `Put ${cards.length} cards` : 'Put'
     return [
       { label: 'Play Face Down', onSelect: () => playToBattlefieldFaceDown(gameCard.instanceId) },
+      { label: `${some} on Top of Library`, onSelect: () => putOnLibrary(cards.map((c) => c.instanceId), 'top') },
+      { label: `${some} on Bottom of Library`, onSelect: () => putOnLibrary(cards.map((c) => c.instanceId), 'bottom') },
       { label: 'Look Up Rulings', onSelect: () => lookUpRulings(gameCard.scryfallId) },
     ]
+  }
+
+  /** Puts cards on one end of the library, the first one uppermost. */
+  function putOnLibrary(instanceIds: string[], libraryPosition: 'top' | 'bottom') {
+    for (const instanceId of libraryPosition === 'top' ? [...instanceIds].reverse() : instanceIds) {
+      dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'library', libraryPosition })
+    }
+    if (instanceIds.length > 1) setSelectedIds(new Set())
   }
 
   function moveFromViewer(instanceId: string, toZone: GameZone) {
@@ -2450,11 +2914,13 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
             onSelect: (n) => startCascade(n),
             ask: { question: "Cascading spell's mana value", initial: 4, min: 1, confirm: (n) => `Cascade for under ${n}` },
           },
-          { label: state.revealTopOfLibrary ? 'Stop looking at top card' : 'Keep top card visible', onSelect: () => dispatch({ type: 'TOGGLE_REVEAL_TOP' }), keepOpen: true },
+          { label: state.revealTopOfLibrary ? 'Stop looking at top card' : 'Keep top card visible', onSelect: toggleKeepTopVisible },
           {
             label: state.revealTopToPod ? 'Hide top card from table' : 'Reveal top card to table',
-            onSelect: () => dispatch({ type: 'TOGGLE_REVEAL_TOP_TO_POD' }),
-            keepOpen: true,
+            onSelect: () => {
+              if (state.revealTopToPod) dispatch({ type: 'TOGGLE_REVEAL_TOP_TO_POD' })
+              else askFirst('Reveal your top card to the table?', 'Everyone will see the top card of your library until you turn this off.', () => dispatch({ type: 'TOGGLE_REVEAL_TOP_TO_POD' }))
+            },
           },
         ],
       }
@@ -2476,8 +2942,8 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         ],
         other: [
           { label: 'View graveyard', onSelect: () => setViewerZone('graveyard') },
-          { label: 'Exile graveyard', onSelect: () => moveTopCards('graveyard', 'exile', graveyard.length) },
-          { label: 'Shuffle into library', onSelect: () => shuffleZoneIntoLibrary('graveyard') },
+          { label: 'Exile graveyard', onSelect: () => askFirst('Exile your graveyard?', `All ${graveyard.length} cards in it go to exile.`, () => moveTopCards('graveyard', 'exile', graveyard.length)) },
+          { label: 'Shuffle into library', onSelect: () => askFirst('Shuffle your graveyard into your library?', `All ${zoneCards(state, 'graveyard').length} cards in it go into your library, which is then shuffled.`, () => shuffleZoneIntoLibrary('graveyard')) },
         ],
       }
     }
@@ -2490,7 +2956,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       ],
       other: [
         { label: 'View exile', onSelect: () => setViewerZone('exile') },
-        { label: 'Shuffle into library', onSelect: () => shuffleZoneIntoLibrary('exile') },
+        { label: 'Shuffle into library', onSelect: () => askFirst('Shuffle your exile into your library?', `All ${zoneCards(state, 'exile').length} cards in it go into your library, which is then shuffled.`, () => shuffleZoneIntoLibrary('exile')) },
       ],
     }
   }
@@ -2502,7 +2968,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       foil: foilFor(gameCard.scryfallId),
       options: mode === 'scry' ? ['top', 'bottom'] : ['top', 'graveyard'],
     }))
-    setPeek({ title: `${mode === 'scry' ? 'Scry' : 'Surveil'} ${count}`, entries, shuffleBottom: false })
+    setPeek({ what: mode, count: Math.min(count, library.length), title: `${mode === 'scry' ? 'Scry' : 'Surveil'} ${count}`, entries, shuffleBottom: false })
     setCountPrompt(null)
   }
 
@@ -2543,6 +3009,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       entries.unshift(hitEntry)
     }
     setPeek({
+      what: 'cascade',
       title: `Cascade for ${manaValue}`,
       note: found
         ? `Exiled ${exiledCount} card${exiledCount === 1 ? '' : 's'} looking for a nonland under mana value ${manaValue} — found one. Decide whether to take it; the rest shuffle to the bottom. (${exiledCount} exile triggers, if anything cares.)`
@@ -2610,108 +3077,113 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   /** Which seat's quadrant a table-space point falls in (pod only). */
   function seatAtSurfacePoint(x: number, y: number): Seat {
-    const col = x >= CANVAS_W ? 1 : 0
-    const row = y >= CANVAS_H ? 1 : 0
-    return tableSeats.find((s) => SEAT_GRID[s].col === col && SEAT_GRID[s].row === row) ?? mySeatResolved
+    return seatAtPoint(table, x, y, CANVAS_W, CANVAS_H) ?? mySeatResolved
   }
 
-  /** Table-space position(s) (for children of the camera-transformed surface) a card — and any
-   *  group riding along with it — would land at right now, mirroring handleBattlefieldDrop's own
-   *  math exactly, including switching to an opponent's quadrant mid-drag if that's where a
-   *  battlefield card would be given away, so the preview can never show a spot the actual drop
-   *  wouldn't use. Group members are clamped individually, same as the real drop. */
-  function computeDropPreview(clientX: number, clientY: number): { x: number; y: number; tapped: boolean }[] | null {
-    const drag = getCurrentDragData()
+  /**
+   * Where a dragged card, and any selected cards riding along with it, lands if dropped here: whose
+   * mat, where on it (each card's own spot, the grabbed one first), and the card it attaches to, if
+   * it was dropped on one. The preview and the drop both go by this, so they always agree.
+   *
+   * Another player's card goes on whichever mat it's dropped on; our own battlefield or hand card
+   * can go on a live opponent's mat; anything else stays on ours. `exact` (Alt held) leaves the card
+   * precisely where it was let go: no snapping and no attaching.
+   */
+  function landingFor(drag: DraggedGameCard, clientX: number, clientY: number, exact: boolean) {
     const viewport = viewportRef.current
-    if (!drag || !viewport) return null
+    if (!viewport) return null
     const rect = viewport.getBoundingClientRect()
-    // Always centers the fixed battlefield card size under the cursor — computed from our own
-    // known table-space dimensions, not from wherever the dragged element grabbed the pointer
-    // (which used to vary with hand-card size, zoom, and click position; see handleDragStart).
-    // Reflect the raw cursor point (display -> canonical) before centering, so everything
-    // below (origin subtraction, clampToCanvas, seatAtSurfacePoint) runs in canonical space
-    // exactly as it did before rotation existed.
+    // Display -> canonical first, so everything below runs in canonical space. The card is always
+    // centered under the cursor, whatever size it was drawn at where it was picked up.
     const cursor = mirror((clientX - rect.left - camera.x) / camera.zoom, (clientY - rect.top - camera.y) / camera.zoom)
     const surfaceX = cursor.x - cardW / 2
     const surfaceY = cursor.y - cardH / 2
-
-    // Same three cases, in the same order, as handleBattlefieldDrop: another player's card lands
-    // on whichever quadrant it is dropped in (occupied or not); our own battlefield or hand card
-    // lands on a live opponent's quadrant if dropped there; anything else stays on ours.
-    let origin = myOrigin
+    let seat = mySeatResolved
     if (inPod && drag.fromPlayerId) {
-      origin = seatOrigin(seatAtSurfacePoint(surfaceX, surfaceY), CANVAS_W, CANVAS_H)
+      seat = seatAtSurfacePoint(surfaceX, surfaceY)
     } else if (inPod && mpActive && (drag.fromZone === 'battlefield' || drag.fromZone === 'hand')) {
-      const targetSeat = seatAtSurfacePoint(surfaceX, surfaceY)
-      if (targetSeat !== mySeatResolved && opponentBoards.some((b) => b.seat === targetSeat)) {
-        origin = seatOrigin(targetSeat, CANVAS_W, CANVAS_H)
+      const target = seatAtSurfacePoint(surfaceX, surfaceY)
+      if (opponentBoards.some((b) => b.seat === target)) seat = target
+    }
+    const origin = inPod ? originOf(seat) : myOrigin
+    const moving = new Set(draggedIds(drag))
+    // Cards attached to one that's moving go with it, so they aren't in the way either.
+    const others = tableCards.filter((c) => c.seat === seat && !moving.has(c.instanceId) && !attachments.has(c.instanceId))
+    const size = { w: cardW, h: cardH }
+
+    let host: TableCard | undefined
+    if (!exact && moving.size === 1 && drag.fromZone !== 'library') {
+      const card = tableCardById.get(drag.instanceId) ?? state.cards.find((c) => c.instanceId === drag.instanceId)
+      if (card && !card.faceDown && attachesWhenDropped(shownTypeLine(snapshotFor(card.scryfallId), card.showBackFace))) {
+        host = cardUnder({ x: cursor.x - origin.x, y: cursor.y - origin.y }, others, size)
       }
     }
-    // A tapped card keeps its tap through a move, so its marker turns sideways like the card.
-    // Only battlefield cards can be tapped (ours, or another player's being moved).
-    const tappedOf = (instanceId: string) =>
-      drag.fromZone === 'battlefield' &&
-      (drag.fromPlayerId
-        ? (opponentBoards.find((b) => b.playerId === drag.fromPlayerId)?.battlefield.find((c) => c.instanceId === instanceId)?.tapped ?? false)
-        : (battlefield.find((c) => c.instanceId === instanceId)?.tapped ?? false))
-    const anchor = clampToCanvas(surfaceX - origin.x, surfaceY - origin.y)
-    const positions = [{ x: origin.x + anchor.x, y: origin.y + anchor.y, tapped: tappedOf(drag.instanceId) }]
+    if (host) return { seat, origin, cursor, host, cards: [{ instanceId: drag.instanceId, x: host.x, y: Math.max(0, host.y - ATTACH_PEEK) }] }
+
+    const dropped = clampToCanvas(surfaceX - origin.x, surfaceY - origin.y)
+    const snapped = exact ? dropped : snapToNeighbours(dropped, others, size, { w: CANVAS_W, h: CANVAS_H })
+    const cards = [{ instanceId: drag.instanceId, ...snapped }]
     for (const g of drag.groupOffsets ?? []) {
-      const member = clampToCanvas(surfaceX - origin.x + g.dx, surfaceY - origin.y + g.dy)
-      positions.push({ x: origin.x + member.x, y: origin.y + member.y, tapped: tappedOf(g.instanceId) })
+      // Already attached to another card in the group: it follows that one.
+      if (moving.has(tableCardById.get(g.instanceId)?.attachedTo ?? '')) continue
+      cards.push({
+        instanceId: g.instanceId,
+        ...clampToCanvas(surfaceX - origin.x + g.dx + snapped.x - dropped.x, surfaceY - origin.y + g.dy + snapped.y - dropped.y),
+      })
     }
-    return positions
+    return { seat, origin, cursor, host, cards }
   }
 
   function handleBattlefieldDragOver(event: DragEvent) {
     event.preventDefault()
-    setDragPreview(computeDropPreview(event.clientX, event.clientY))
+    const drag = getCurrentDragData()
+    const landing = drag ? landingFor(drag, event.clientX, event.clientY, event.altKey) : null
+    if (!drag || !landing) {
+      setDragPreview(null)
+      return
+    }
+    // A tapped card keeps its tap through a move, so its marker turns sideways like the card.
+    // Only battlefield cards can be tapped (ours, or another player's being moved).
+    const inPlay = drag.fromPlayerId ? opponentBoards.find((b) => b.playerId === drag.fromPlayerId)?.battlefield : battlefield
+    const tappedOf = (instanceId: string) => drag.fromZone === 'battlefield' && (inPlay?.find((c) => c.instanceId === instanceId)?.tapped ?? false)
+    setDragPreview({
+      hostId: landing.host?.instanceId,
+      // Onto a card: that card lights up instead of a landing spot.
+      cards: landing.host ? [] : landing.cards.map((c) => ({ x: landing.origin.x + c.x, y: landing.origin.y + c.y, tapped: tappedOf(c.instanceId) })),
+    })
   }
 
   function handleBattlefieldDrop(event: DragEvent) {
     event.preventDefault()
     setDragPreview(null)
     const data = getGameDragData(event)
-    const viewport = viewportRef.current
-    if (!data || !viewport) return
-    const rect = viewport.getBoundingClientRect()
-    // Same centering as computeDropPreview — keep these in sync (including the display ->
-    // canonical `mirror` call, so everything below stays in canonical space).
-    const cursor = mirror((event.clientX - rect.left - camera.x) / camera.zoom, (event.clientY - rect.top - camera.y) / camera.zoom)
-    const surfaceX = cursor.x - cardW / 2
-    const surfaceY = cursor.y - cardH / 2
+    const landing = data ? landingFor(data, event.clientX, event.clientY, event.altKey) : null
+    if (!data || !landing) return
+    const { seat, host, cards } = landing
+    const burstPoint = mirror(landing.cursor.x, landing.cursor.y)
+    particlesRef.current?.burst(burstPoint.x, burstPoint.y)
 
     // Dragging a card that lives on ANOTHER player's board (see PlaytestCard's remoteOwnerId) —
     // just reposition it wherever it landed, on any quadrant including its owner's own, without
     // touching our local state (we have no copy of this card; its owner's client applies the
     // move and re-broadcasts). This is the "move any card anywhere" table-talk feature, distinct
-    // from giving a card away below (which only ever moves *our own* cards to someone else).
+    // from giving a card away, which only the "Give Card" menu does.
     if (inPod && data.fromPlayerId) {
-      const targetSeat = seatAtSurfacePoint(surfaceX, surfaceY)
-      const targetOrigin = seatOrigin(targetSeat, CANVAS_W, CANVAS_H)
-      const { x, y } = clampToCanvas(surfaceX - targetOrigin.x, surfaceY - targetOrigin.y)
-      // x/y above are relative to targetSeat's own origin, not the card owner's — the owner's
-      // client (and everyone re-rendering their board) has to know to offset by targetSeat too,
-      // not their fixed board.seat, or the card would render back in the wrong quadrant (see
-      // atSeat on PublicCard/GameCard). Normalize to undefined when dropped back on the card's
-      // own natural seat, so it doesn't carry a redundant explicit atSeat forever after.
-      const ownerSeat = opponentBoards.find((b) => b.playerId === data.fromPlayerId)?.seat
-      const atSeat = targetSeat === ownerSeat ? undefined : targetSeat
-      const burstPoint = mirror(surfaceX + cardW / 2, surfaceY + cardH / 2)
-      particlesRef.current?.burst(burstPoint.x, burstPoint.y)
+      const { x, y } = cards[0]
+      const board = opponentBoards.find((b) => b.playerId === data.fromPlayerId)
+      // x/y are relative to the mat it landed on, so the owner needs to know which one (see
+      // atSeat on PublicCard/GameCard) — undefined when that's the card's own.
+      const atSeat = seat === board?.seat ? undefined : seat
       // Dragging a card WE own off its current holder's board and back onto our OWN quadrant is
       // asking for it back, not repositioning it. A plain relocate here moved the card to our
       // side while the holder kept ownership — so it sat on our board un-tappable, un-draggable,
       // and (since its ownerSeat then matched the quadrant it was drawn in) without even the
       // owner ring that would have hinted why. See ReclaimCardMessage.
-      const heldCard = opponentBoards.find((b) => b.playerId === data.fromPlayerId)?.battlefield.find((c) => c.instanceId === data.instanceId)
-      const isOursHeldElsewhere = heldCard?.ownerSeat !== undefined && heldCard.ownerSeat === mySeatResolved
-      if (mpActive && isOursHeldElsewhere && targetSeat === mySeatResolved) {
+      const heldCard = board?.battlefield.find((c) => c.instanceId === data.instanceId)
+      if (mpActive && heldCard?.ownerSeat === mySeatResolved && seat === mySeatResolved) {
         reclaimRemoteCard(data.fromPlayerId, data.instanceId)
-        return
-      }
-      if (mpActive) {
-        relocateCard(data.fromPlayerId, data.instanceId, x, y, atSeat)
+      } else if (mpActive) {
+        relocateCard(data.fromPlayerId, data.instanceId, x, y, atSeat, host?.instanceId)
       } else if (mockBoards) {
         // DEV-only preview pod has no live peer to deliver a RELOCATE_CARD to — apply the
         // move straight to the mock board so the "move any card anywhere" feature is actually
@@ -2719,7 +3191,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         setMockBoards((prev) =>
           (prev ?? []).map((b) =>
             b.playerId === data.fromPlayerId
-              ? { ...b, battlefield: b.battlefield.map((c) => (c.instanceId === data.instanceId ? { ...c, x, y, atSeat } : c)) }
+              ? { ...b, battlefield: b.battlefield.map((c) => (c.instanceId === data.instanceId ? { ...c, x, y, atSeat, attachedTo: host?.instanceId } : c)) }
               : b,
           ),
         )
@@ -2727,69 +3199,30 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       return
     }
 
-    // Dropped a battlefield *or hand* card into a live opponent's quadrant → it's still ours,
-    // just visually placed there ("move any card anywhere," symmetric with how an opponent's
-    // card dragged onto OUR board above stays theirs). Ownership only ever changes through the
-    // explicit "Give Card" context-menu action now — a drop, even onto someone else's board,
-    // never hands a card away by itself; that used to surprise people who just wanted to
-    // reposition their own card for table-talk/organizational reasons.
-    if (inPod && mpActive && (data.fromZone === 'battlefield' || data.fromZone === 'hand')) {
-      const targetSeat = seatAtSurfacePoint(surfaceX, surfaceY)
-      const targetBoard = targetSeat !== mySeatResolved ? opponentBoards.find((b) => b.seat === targetSeat) : undefined
-      const sourceCards = data.fromZone === 'battlefield' ? battlefield : hand
-      const card = targetBoard ? sourceCards.find((c) => c.instanceId === data.instanceId) : undefined
-      if (targetBoard && card) {
-        const targetOrigin = seatOrigin(targetSeat, CANVAS_W, CANVAS_H)
-        const local = clampToCanvas(surfaceX - targetOrigin.x, surfaceY - targetOrigin.y)
-        // Normalize back to undefined if somehow dropped on our own seat (shouldn't happen here
-        // since targetBoard is only set for a seat that isn't ours, but keeps the convention
-        // consistent with RECEIVE_RELOCATED_CARD/the opponent-card relocate path above).
-        const atSeat = targetSeat === mySeatResolved ? undefined : targetSeat
-        const burstPoint = mirror(surfaceX + cardW / 2, surfaceY + cardH / 2)
-        particlesRef.current?.burst(burstPoint.x, burstPoint.y)
-        if (data.fromZone === 'battlefield') {
-          dispatch({ type: 'RECEIVE_RELOCATED_CARD', instanceId: card.instanceId, x: local.x, y: local.y, atSeat })
-          for (const g of data.groupOffsets ?? []) {
-            const member = battlefield.find((c) => c.instanceId === g.instanceId)
-            if (!member) continue
-            const memberLocal = clampToCanvas(surfaceX - targetOrigin.x + g.dx, surfaceY - targetOrigin.y + g.dy)
-            dispatch({ type: 'RECEIVE_RELOCATED_CARD', instanceId: member.instanceId, x: memberLocal.x, y: memberLocal.y, atSeat })
-          }
-        } else {
-          // Playing straight from hand onto someone else's quadrant — same "still ours" rule.
-          dispatch({ type: 'MOVE_CARD', instanceId: card.instanceId, toZone: 'battlefield', x: local.x, y: local.y, atSeat })
-          for (const g of data.groupOffsets ?? []) {
-            if (!hand.some((c) => c.instanceId === g.instanceId)) continue
-            const memberLocal = clampToCanvas(surfaceX - targetOrigin.x + g.dx, surfaceY - targetOrigin.y + g.dy)
-            dispatch({ type: 'MOVE_CARD', instanceId: g.instanceId, toZone: 'battlefield', x: memberLocal.x, y: memberLocal.y, atSeat })
-          }
-          if (data.groupOffsets?.length) setSelectedIds(new Set())
-          playCue('play-card')
-        }
+    // Our own card, on our mat or placed on someone else's: it stays ours either way. Ownership
+    // only ever changes through the explicit "Give Card" menu action — a drop never hands a card
+    // away by itself, which used to surprise people who just wanted to reposition their own card.
+    const atSeat = seat === mySeatResolved ? undefined : seat
+    if (data.fromZone === 'battlefield') {
+      if (host) {
+        dispatch({ type: 'ATTACH_CARD', instanceId: data.instanceId, hostId: host.instanceId, x: host.x, y: host.y, atSeat })
         return
       }
-    }
-
-    // Otherwise a normal drop: keep the card (and any group riding along) in our own quadrant.
-    const { x, y } = clampToCanvas(surfaceX - myOrigin.x, surfaceY - myOrigin.y)
-    const burstPoint = mirror(surfaceX + cardW / 2, surfaceY + cardH / 2)
-    particlesRef.current?.burst(burstPoint.x, burstPoint.y)
-    if (data.fromZone === 'battlefield') {
-      dispatch({ type: 'SET_POSITION', instanceId: data.instanceId, x, y })
-      for (const g of data.groupOffsets ?? []) {
-        const member = clampToCanvas(surfaceX - myOrigin.x + g.dx, surfaceY - myOrigin.y + g.dy)
-        dispatch({ type: 'SET_POSITION', instanceId: g.instanceId, x: member.x, y: member.y })
+      for (const { instanceId, x, y } of cards) {
+        if (atSeat === undefined) dispatch({ type: 'SET_POSITION', instanceId, x, y })
+        else dispatch({ type: 'RECEIVE_RELOCATED_CARD', instanceId, x, y, atSeat })
       }
-    } else {
-      dispatch({ type: 'MOVE_CARD', instanceId: data.instanceId, toZone: 'battlefield', x, y })
-      // A multi-card hand selection lands as a row, keeping the layout the preview showed.
-      for (const g of data.groupOffsets ?? []) {
-        const member = clampToCanvas(surfaceX - myOrigin.x + g.dx, surfaceY - myOrigin.y + g.dy)
-        dispatch({ type: 'MOVE_CARD', instanceId: g.instanceId, toZone: 'battlefield', x: member.x, y: member.y })
-      }
-      if (data.groupOffsets?.length) setSelectedIds(new Set())
-      playCue('play-card')
+      return
     }
+    // From hand or a pile. A multi-card hand selection lands as a row, keeping the layout the
+    // preview showed.
+    for (const { instanceId, x, y } of cards) {
+      const card = state.cards.find((c) => c.instanceId === instanceId)
+      if (!card) continue
+      dispatch({ type: 'MOVE_CARD', instanceId, toZone: 'battlefield', x, y, atSeat, attachTo: host?.instanceId, loyalty: printedLoyalty(snapshotFor(card.scryfallId), card.showBackFace) })
+    }
+    if (data.groupOffsets?.length) setSelectedIds(new Set())
+    playCue('play-card')
   }
 
   /** Wheel-to-zoom, keeping the point under the cursor fixed on screen. Alt+scroll is reserved for
@@ -2916,7 +3349,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           // against our own origin selected far-away parked cards the box never touched.
           const hitIds = zoneCards(stateRef.current, 'battlefield')
             .filter((c) => {
-              const origin = inPod && c.atSeat !== undefined ? seatOrigin(c.atSeat, CANVAS_W, CANVAS_H) : myOrigin
+              const origin = inPod ? originOf(shownSeat(c.atSeat, mySeatResolved)) : myOrigin
               const cx = (c.x ?? 0) + origin.x
               const cy = (c.y ?? 0) + origin.y
               return cx < right && cx + cardW > left && cy < bottom && cy + cardH > top
@@ -2987,7 +3420,11 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       }
       // The whole selection goes, not just the card that was grabbed.
       const ids = draggedIds(data)
-      for (const instanceId of ids) dispatch({ type: 'MOVE_CARD', instanceId, toZone, libraryPosition })
+      if (toZone === 'library') {
+        putOnLibrary(ids, libraryPosition ?? 'top')
+        return
+      }
+      for (const instanceId of ids) dispatch({ type: 'MOVE_CARD', instanceId, toZone })
       if (ids.length > 1) setSelectedIds(new Set())
     }
   }
@@ -2997,20 +3434,29 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     return [data.instanceId, ...(data.groupOffsets ?? []).map((g) => g.instanceId)]
   }
 
-  /** Right-clicking ANOTHER player's battlefield card — a one-item menu offering to make your
-   *  own token copy of it. Separate from `contextMenu` (which looks its card up in our own
-   *  `battlefield`) because this one only ever knows the card by scryfallId: it isn't ours, and
-   *  the copy it makes is a brand-new token of our own rather than anything tied to the original. */
-  const [copyCardMenu, setCopyCardMenu] = useState<{ scryfallId: string; x: number; y: number } | null>(null)
+  /** Right-clicking ANOTHER player's battlefield card: counters on it (its owner's client applies
+   *  them), or a token copy of it for ourselves. Separate from `contextMenu`, which looks its card
+   *  up in our own battlefield. */
+  const [cardMenu, setCardMenu] = useState<{ card: TableCard; x: number; y: number } | null>(null)
+  function opponentCardActions(card: TableCard): ContextMenuAction[] {
+    const actions = addCounterActions((op) => changeCounters(card, op))
+    if (counterClipboard) actions.push({ label: 'Paste Counters', onSelect: () => changeCounters(card, { kind: 'paste', ...counterClipboard }) })
+    // A face-down card's identity was never sent to us, so there is nothing to copy or look up.
+    if (!card.faceDown) {
+      actions.unshift({ label: 'Copy as Token', onSelect: () => copyCardAsToken(card.scryfallId) })
+      actions.push({ label: 'Look Up Rulings', onSelect: () => lookUpRulings(card.scryfallId) })
+    }
+    return actions
+  }
 
   /** Makes a token copy of any card on the table — yours or anyone else's — on YOUR board.
    *  Purely local: it's a new token in our own state, so our next STATE broadcast shows it to
    *  the pod like any other card we played, and the original is untouched. */
   function copyCardAsToken(scryfallId: string) {
     const { x, y } = autoPosition()
-    dispatch({ type: 'ADD_TOKEN', scryfallId, x, y })
+    dispatch({ type: 'ADD_TOKEN', scryfallId, x, y, loyalty: printedLoyalty(snapshotFor(scryfallId)) })
     playCue('create-token')
-    setCopyCardMenu(null)
+    setCardMenu(null)
   }
 
   /** Copied counter layout, waiting to be stamped onto another card. Session-only and
@@ -3049,25 +3495,21 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         event.preventDefault()
         setCounterClipboard({ counters: card.counters ?? [], ptCounters: card.ptCounters ?? [] })
       } else if (key === 'v' && counterClipboard) {
-        if (!battlefield.some((c) => c.instanceId === hoveredInstanceId)) return
+        const target = tableCardById.get(hoveredInstanceId)
+        if (!target) return
         event.preventDefault()
-        dispatch({
-          type: 'PASTE_COUNTER_PILES',
-          instanceId: hoveredInstanceId,
-          counters: counterClipboard.counters,
-          ptCounters: counterClipboard.ptCounters,
-        })
+        changeCounters(target, { kind: 'paste', ...counterClipboard })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hoveredInstanceId, battlefield, counterClipboard, dispatch])
+    // changeCounters and tableCardById follow from the boards, which change with these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoveredInstanceId, battlefield, opponentBoards, counterClipboard, dispatch, mpActive])
 
   /** Drop target for dragging a counter-pile chip (see CounterPileStack/PtCounterPileStack) onto
-   *  one of your own OTHER battlefield cards — moves the whole pile there, merging into a
-   *  same-color pile already on the target (see gameReducer's MOVE_COUNTER_PILE doc). Own cards
-   *  only, same scope the chips are even draggable in the first place (only interactive — i.e.
-   *  your own — piles carry a sourceInstanceId to drag with). */
+   *  another card, ours or anyone's — moves the whole pile there, merging into a same-color pile
+   *  already on it (see gameReducer's MOVE_COUNTER_PILE doc). */
   function handleCounterPileDrop(event: DragEvent, toInstanceId: string) {
     const data = getCounterDragData(event)
     if (!data) return
@@ -3075,11 +3517,21 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
     event.stopPropagation()
     setCounterDropTargetId(null)
     if (data.fromInstanceId === toInstanceId) return
-    if (data.kind === 'generic') {
-      dispatch({ type: 'MOVE_COUNTER_PILE', fromInstanceId: data.fromInstanceId, pileId: data.pileId, toInstanceId })
-    } else {
-      dispatch({ type: 'MOVE_PT_COUNTER_PILE', fromInstanceId: data.fromInstanceId, pileId: data.pileId, toInstanceId })
+    const from = tableCardById.get(data.fromInstanceId)
+    const to = tableCardById.get(toInstanceId)
+    if (!from || !to) return
+    if (from.ownerId === null && to.ownerId === null) {
+      dispatch({ type: data.kind === 'generic' ? 'MOVE_COUNTER_PILE' : 'MOVE_PT_COUNTER_PILE', fromInstanceId: data.fromInstanceId, pileId: data.pileId, toInstanceId })
+      return
     }
+    // Between two players' cards: put a copy on the one, take the pile off the other.
+    const source = from.ownerId === null ? battlefield : opponentBoards.find((b) => b.playerId === from.ownerId)?.battlefield
+    const card = source?.find((c) => c.instanceId === data.fromInstanceId)
+    const counters = data.kind === 'generic' ? (card?.counters ?? []).filter((p) => p.id === data.pileId) : []
+    const ptCounters = data.kind === 'pt' ? (card?.ptCounters ?? []).filter((p) => p.id === data.pileId) : []
+    if (counters.length + ptCounters.length === 0) return
+    changeCounters(to, { kind: 'paste', counters, ptCounters })
+    changeCounters(from, { kind: data.kind === 'generic' ? 'remove' : 'removePt', pileId: data.pileId })
   }
 
   function handleMulligan() {
@@ -3090,8 +3542,8 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   function handleRestart() {
     dispatch({ type: 'START_GAME', cards: buildStartingCards(deck), startingLife: startingLifeFor(deck) })
+    if (!inPod) changeTableCounters({ kind: 'zero' })
     setSelectedIds(new Set())
-    centerCamera()
   }
 
   /** DEV only: fabricate 3 opponents from cards already in this deck, filling whichever
@@ -3213,6 +3665,15 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
 
   const snapshotFor = useCallback((scryfallId: string) => snapshots.get(scryfallId), [snapshots])
 
+  /** Turns one of our cards to its other face, with loyalty counters if that's a planeswalker's. */
+  const flipAction = useCallback(
+    (instanceId: string): GameAction => {
+      const card = stateRef.current.cards.find((c) => c.instanceId === instanceId)
+      return { type: 'FLIP_CARD', instanceId, loyalty: card && printedLoyalty(snapshotFor(card.scryfallId), !card.showBackFace) }
+    },
+    [snapshotFor],
+  )
+
   // Auto-sort (the Sort by Cost toggle): whenever the hand isn't in mana-value order — a draw, a
   // card bounced back — put it there, ties by name. Through rawDispatch, so it never becomes an
   // undo step of its own: undoing a draw shouldn't stop at "the same hand, unsorted".
@@ -3303,7 +3764,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           opponentZoneViewer: oppZoneView?.zone ?? null,
           cardMenu: contextMenu !== null,
           handCardMenu: handContextMenu !== null,
-          copyCardMenu: copyCardMenu !== null,
+          opponentCardMenu: cardMenu !== null,
+          libraryAsk: confirmAsk !== null,
+          theirLibrary: searchedLibrary !== null,
           countPrompt: countPrompt?.mode ?? null,
           libraryPeek: peek !== null,
           tokenPicker: tokenPickerOpen,
@@ -3355,7 +3818,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           const handSnapshot = snapshotFor(handCard.scryfallId)
           if (handSnapshot && isFlippableSnapshot(handSnapshot)) {
             event.preventDefault()
-            dispatch({ type: 'FLIP_CARD', instanceId: hoveredInstanceId })
+            dispatch(flipAction(hoveredInstanceId))
           }
           return
         }
@@ -3363,7 +3826,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
         const snapshot = hoveredCard ? snapshotFor(hoveredCard.scryfallId) : undefined
         if (hoveredCard && snapshot && isFlippableSnapshot(snapshot)) {
           event.preventDefault()
-          dispatch({ type: 'FLIP_CARD', instanceId: hoveredInstanceId })
+          dispatch(flipAction(hoveredInstanceId))
           return
         }
         if (hoveredCard) {
@@ -3392,12 +3855,14 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
       }
       if (libraryHovered && library.length > 0) {
         event.preventDefault()
-        dispatch({ type: 'TOGGLE_REVEAL_TOP' })
+        toggleKeepTopVisible()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hoveredInstanceId, battlefield, hand, libraryHovered, library, dispatch, snapshotFor, inPod, opponentBoards, mySeatResolved, flipRemoteCard])
+    // toggleKeepTopVisible reads only `state` (through `library` here) and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoveredInstanceId, battlefield, hand, libraryHovered, library, dispatch, snapshotFor, flipAction, inPod, opponentBoards, mySeatResolved, flipRemoteCard, state.revealTopOfLibrary])
 
   // R: shuffle the hovered library — the explicit replacement for the old shuffle-on-tutor-close
   // behavior (see closeViewer). Library only: it's the one zone whose order is hidden information;
@@ -3434,12 +3899,19 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const topOf = (cards: typeof graveyard) => (cards.length > 0 ? cards[cards.length - 1] : undefined)
   const graveyardTop = topOf(graveyard)
   const exileTop = topOf(exile)
-  const commandTop = topOf(command)
+  // Partners share the command zone, which shows one card: its flip button turns to the next one.
+  const shownCommander = command.find((c) => c.instanceId === shownCommanderId)
+  const commandTop = shownCommander ?? topOf(command)
+  function showNextCommander() {
+    const at = command.findIndex((c) => c.instanceId === commandTop?.instanceId)
+    setShownCommanderId(command[(at + 1) % command.length]?.instanceId ?? null)
+  }
 
   // Only what isn't about a zone's cards: everything that works on the library, graveyard or
   // exile is on that pile's right-click menu instead (see zoneActions).
   const trayActions: TrayAction[] = [
     { key: 'tokens', label: 'Create Token', icon: '⭐', onClick: () => setTokenPickerOpen(true) },
+    { key: 'table-counter', label: 'Table Counter', icon: '🔢', onClick: (event) => setCounterMenu({ x: event.clientX, y: event.clientY }) },
     { key: 'dice', label: 'Roll Die', icon: '🎲', onClick: (event) => setCountPrompt({ mode: 'dice', x: event.clientX, y: event.clientY }) },
     { key: 'coin', label: 'Flip Coin', icon: '🪙', onClick: () => flipCoin() },
     {
@@ -3489,10 +3961,152 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
   const reactionMarkers = reactions.flatMap((r) => {
     const seat = resolveRollerSeat(r.playerId)
     if (seat === null) return []
-    const origin = seatOrigin(seat, CANVAS_W, CANVAS_H)
+    const origin = originOf(seat)
     const d = mirror(origin.x + CANVAS_W / 2, origin.y + CANVAS_H / 2)
     return [{ id: r.id, emoji: r.emoji, style: { left: d.x * camera.zoom + camera.x, top: d.y * camera.zoom + camera.y } }]
   })
+
+  /** One card on another player's board, drawn on whichever mat it's sitting on (atSeat, when it has
+   *  been relocated) rather than always its board's own. Anyone can move it and change its counters;
+   *  tapping and flipping it need it to be on our mat. */
+  function renderOpponentCard(board: PublicBoard, pc: PublicCard) {
+    const card = tableCardById.get(pc.instanceId)!
+    // ownerSeat only records a GIVE_CARD's original owner — for a card that's merely been
+    // relocated (never given), the true owner is whichever board's battlefield array it actually
+    // lives in. Comparing against that instead of ownerSeat alone means a relocated-but-not-given
+    // card also gets ringed, not just a given one.
+    const trueOwnerSeat = pc.ownerSeat ?? board.seat
+    const foreign = card.seat !== trueOwnerSeat
+    const onOurMat = pc.atSeat !== undefined && pc.atSeat === mySeatResolved
+    const pos = shownAt(pc.instanceId)
+    return (
+      <div
+        key={`${board.playerId}-${pc.instanceId}`}
+        className={`playtest__battlefield-card ${boardChips ? 'is-chip' : ''} ${foreign ? 'is-foreign' : ''} ${highlightedIds.has(pc.instanceId) ? 'is-highlighted' : ''} ${counterDropTargetId === pc.instanceId ? 'is-counter-drop-target' : ''} ${dragPreview?.hostId === pc.instanceId ? 'is-attach-target' : ''}`}
+        // Empty (not omitted): without SOME title here, hovering a card with a stationary cursor
+        // falls through to .playtest__battlefield-surface's own "Alt+click to ping/right-click to
+        // create a token" tooltip — a native browser title-attribute lookup walks up to the nearest
+        // ancestor that HAS one, and misleadingly implies those empty-canvas gestures apply here.
+        title=""
+        style={{ left: pos.x, top: pos.y, ...(foreign ? { '--owner-color': SEAT_COLORS[trueOwnerSeat] } : {}) } as CSSProperties}
+        onMouseEnter={() => setHoveredInstanceId(pc.instanceId)}
+        onMouseLeave={() => setHoveredInstanceId((cur) => (cur === pc.instanceId ? null : cur))}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          setCardMenu({ card, x: event.clientX, y: event.clientY })
+        }}
+        {...counterDropProps(pc.instanceId)}
+      >
+        <PlaytestCard
+          readOnly
+          chip={boardChips}
+          remoteOwnerId={board.playerId}
+          hidden={pc.faceDown}
+          entering={enteringOpponentIds.has(pc.instanceId)}
+          onClick={(event) => {
+            if (event.altKey) {
+              sendHighlight(pc.instanceId)
+              return
+            }
+            // A card someone relocated ("gave a seat") onto MY quadrant should tap like anything
+            // else on my board, even though its state lives with its owner — send them a directed
+            // TAP_CARD; their STATE broadcast echoes the result back to the whole pod. Cards on
+            // anyone else's quadrant stay tap-inert from here: those remain their controller's
+            // business.
+            if (onOurMat) tapRemoteCard(board.playerId, pc.instanceId, !pc.tapped)
+          }}
+          gameCard={{ ...pc, zone: 'battlefield' }}
+          snapshot={pc.faceDown ? undefined : snapshotFor(pc.scryfallId)}
+        />
+        {pc.isToken && <span className="playtest-card__token-badge" title="Token">T</span>}
+        {/* Only for a card sitting on OUR quadrant — the same cards F can flip, and for the same
+            reason: it is ours to handle while it is here. The flip happens on its owner's client. */}
+        {!pc.faceDown && onOurMat && mpActive && isFlippable(pc.scryfallId) && (
+          <FlipFaceButton showingBack={!!pc.showBackFace} onFlip={() => flipRemoteCard(board.playerId, pc.instanceId)} />
+        )}
+        {renderCounters(card, pc)}
+      </div>
+    )
+  }
+
+  /** One of our own cards in play. */
+  function renderOwnCard(gameCard: GameCard) {
+    // Same displaySeat-vs-trueOwnerSeat comparison as renderOpponentCard — a card of mine that got
+    // relocated (not given) onto someone else's quadrant should still ring in my color, not just a
+    // card that was actually given away.
+    const card = tableCardById.get(gameCard.instanceId)!
+    const trueOwnerSeat = gameCard.ownerSeat ?? mySeatResolved
+    const foreign = (gameCard.atSeat ?? mySeatResolved) !== trueOwnerSeat
+    const isSelected = selectedIds.has(gameCard.instanceId)
+    const groupOffsets =
+      isSelected && selectedIds.size > 1
+        ? battlefield
+            .filter((c) => c.instanceId !== gameCard.instanceId && selectedIds.has(c.instanceId))
+            .map((c) => ({ instanceId: c.instanceId, dx: (c.x ?? 0) - (gameCard.x ?? 0), dy: (c.y ?? 0) - (gameCard.y ?? 0) }))
+        : undefined
+    const pos = shownAt(gameCard.instanceId)
+    return (
+      <div
+        key={gameCard.instanceId}
+        className={`playtest__battlefield-card ${boardChips ? 'is-chip' : ''} ${foreign ? 'is-foreign' : ''} ${highlightedIds.has(gameCard.instanceId) ? 'is-highlighted' : ''} ${counterDropTargetId === gameCard.instanceId ? 'is-counter-drop-target' : ''} ${dragPreview?.hostId === gameCard.instanceId ? 'is-attach-target' : ''}`}
+        // See renderOpponentCard's matching title="" — same fix, same reason.
+        title=""
+        style={{ left: pos.x, top: pos.y, ...(foreign ? { '--owner-color': SEAT_COLORS[trueOwnerSeat] } : {}) } as CSSProperties}
+        onMouseEnter={() => setHoveredInstanceId(gameCard.instanceId)}
+        onMouseLeave={() => setHoveredInstanceId((cur) => (cur === gameCard.instanceId ? null : cur))}
+        {...counterDropProps(gameCard.instanceId)}
+      >
+        <PlaytestCard
+          chip={boardChips}
+          gameCard={gameCard}
+          snapshot={snapshotFor(gameCard.scryfallId)}
+          onClick={(event) => handleBattlefieldCardClick(gameCard, event)}
+          onContextMenu={(event) => setContextMenu({ instanceId: gameCard.instanceId, x: event.clientX, y: event.clientY })}
+          entering={enteringIds.has(gameCard.instanceId)}
+          selected={isSelected}
+          groupOffsets={groupOffsets}
+          foil={foilFor(gameCard.scryfallId)}
+        />
+        {gameCard.isToken && <span className="playtest-card__token-badge" title="Token">T</span>}
+        {isFlippable(gameCard.scryfallId) && (
+          <FlipFaceButton showingBack={!!gameCard.showBackFace} onFlip={() => dispatch(flipAction(gameCard.instanceId))} />
+        )}
+        {renderCounters(card, gameCard)}
+      </div>
+    )
+  }
+
+  /** The counter chips down both sides of a card. Anyone can change them, on any card. */
+  function renderCounters(card: TableCard, { counters = [], ptCounters = [] }: { counters?: CounterPile[]; ptCounters?: PtCounterPile[] }) {
+    const from = { sourceInstanceId: card.instanceId, sourcePlayerId: card.ownerId ?? undefined }
+    return (
+      <>
+        <CounterPileStack
+          items={counters.map((p) => ({ id: p.id, color: p.color, text: counterPileLabel(p), name: counterPileName(p.color, p.loyalty), value: p.value }))}
+          side="left"
+          {...from}
+          {...counterHandlers(card, counters)}
+        />
+        <PtCounterPileStack items={ptCounters} side="right" {...from} {...ptHandlers(card)} />
+      </>
+    )
+  }
+
+  /** Lets a counter chip be dropped on a card. */
+  function counterDropProps(instanceId: string) {
+    return {
+      onDragOver: (event: DragEvent) => {
+        if (isDraggingCounterPile(event)) event.preventDefault()
+      },
+      onDragEnter: (event: DragEvent) => {
+        if (isDraggingCounterPile(event)) setCounterDropTargetId(instanceId)
+      },
+      onDragLeave: (event: DragEvent) => {
+        if (isDraggingCounterPile(event)) setCounterDropTargetId((cur) => (cur === instanceId ? null : cur))
+      },
+      onDrop: (event: DragEvent) => handleCounterPileDrop(event, instanceId),
+    }
+  }
 
   return (
     <div className="playtest" aria-label="Playtest" style={{ '--game-card-width': `${cardW}px`, '--zone-dock-right': `${zoneDock.right}px`, '--zone-dock-top': `${zoneDock.top}px`, '--zone-dock-bottom': `${zoneDock.bottom}px` } as CSSProperties}>
@@ -3556,7 +4170,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           Switch Deck
         </button>
         {inPod && (
-          <button type="button" onClick={fitAll} title="Fit the whole table in view (press 0 or F; 1–4 focus a seat)">
+          <button type="button" onClick={fitAll} title={`Fit the whole table in view (press 0; 1–${tableSeats.length} focus a seat)`}>
             Fit all
           </button>
         )}
@@ -3752,11 +4366,11 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                 fixed player-panel sidebar. Both non-interactive backdrop. */}
             {inPod &&
               tableSeats.map((seat) => {
-                const seatOrig = seatOrigin(seat, CANVAS_W, CANVAS_H)
+                const seatOrig = originOf(seat)
                 const o = mirror(seatOrig.x, seatOrig.y, CANVAS_W, CANVAS_H)
                 // Whichever half of the SCREEN this quadrant renders in — mirror() above already
                 // flips a top-row viewer's own 180° rotation, so checking the post-mirror `o.y`
-                // (not the seat's canonical SEAT_GRID row) is what keeps the label outside the
+                // (not the seat's canonical row) is what keeps the label outside the
                 // table's actual visible edge for every viewer, not just an unrotated one.
                 const onScreenTopHalf = o.y === 0
                 const badgeClass = `${seat === activeSeat ? 'is-active-turn' : ''} ${isEliminated(seat) ? 'is-eliminated' : ''}`
@@ -3805,210 +4419,11 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                 )
               })}
 
-            {/* Opponents' battlefields — read-only mirrors, offset into their quadrants. Each
-                card uses its OWN origin (atSeat, when another player has relocated it onto a
-                different quadrant than this board's own seat) rather than always the board's,
-                so a "move any card anywhere" drop actually renders where it was dropped. */}
-            {inPod &&
-              opponentBoards.flatMap((board) => {
-                return board.battlefield.map((pc) => {
-                  const displaySeat = pc.atSeat ?? board.seat
-                  // ownerSeat only records a GIVE_CARD's original owner — for a card that's
-                  // merely been relocated (never given), the true owner is whichever board's
-                  // battlefield array it actually lives in (board.seat), same as displaySeat
-                  // would be absent a relocate. Comparing against that instead of ownerSeat
-                  // alone means a relocated-but-not-given card also gets ringed, not just a
-                  // given one — a relocate is a visual move only, so the owner never stops
-                  // being whoever's board this data lives on.
-                  const trueOwnerSeat = pc.ownerSeat ?? board.seat
-                  const origin = seatOrigin(displaySeat, CANVAS_W, CANVAS_H)
-                  const foreign = displaySeat !== trueOwnerSeat
-                  const pos = mirror(pc.x + origin.x, pc.y + origin.y, cardW, cardH)
-                  return (
-                  <div
-                    key={`${board.playerId}-${pc.instanceId}`}
-                    className={`playtest__battlefield-card ${foreign ? 'is-foreign' : ''} ${highlightedIds.has(pc.instanceId) ? 'is-highlighted' : ''}`}
-                    // Empty (not omitted): without SOME title here, hovering a card with a
-                    // stationary cursor falls through to .playtest__battlefield-surface's own
-                    // "Alt+click to ping/right-click to create a token" tooltip — a native
-                    // browser title-attribute lookup walks up to the nearest ancestor that HAS
-                    // one, and misleadingly implies those empty-canvas gestures apply here too.
-                    title=""
-                    style={{
-                      left: pos.x,
-                      top: pos.y,
-                      ...(foreign ? { '--owner-color': SEAT_COLORS[trueOwnerSeat] } : {}),
-                    } as CSSProperties}
-                    onMouseEnter={() => setHoveredInstanceId(pc.instanceId)}
-                    onMouseLeave={() => setHoveredInstanceId((cur) => (cur === pc.instanceId ? null : cur))}
-                    // Copying a card is something you do to your OWN board — it makes a token of
-                    // yours and never touches theirs — so unlike tap/flip/move it needs no
-                    // permission from the card's owner and no wire message. A face-down card is
-                    // skipped: its real identity was never sent to us (see FACE_DOWN_SCRYFALL_ID),
-                    // so there's nothing here that could be copied.
-                    onContextMenu={
-                      pc.faceDown
-                        ? undefined
-                        : (event) => {
-                            event.preventDefault()
-                            setCopyCardMenu({ scryfallId: pc.scryfallId, x: event.clientX, y: event.clientY })
-                          }
-                    }
-                  >
-                    <PlaytestCard
-                      readOnly
-                      chip={boardChips}
-                      remoteOwnerId={board.playerId}
-                      hidden={pc.faceDown}
-                      entering={enteringOpponentIds.has(pc.instanceId)}
-                      onClick={(event) => {
-                        if (event.altKey) {
-                          sendHighlight(pc.instanceId)
-                          return
-                        }
-                        // A card someone relocated ("gave a seat") onto MY quadrant should tap
-                        // like anything else on my board, even though its state lives with its
-                        // owner — send them a directed TAP_CARD; their STATE broadcast echoes
-                        // the result back to the whole pod. Cards on anyone else's quadrant
-                        // stay tap-inert from here: those remain their controller's business.
-                        if (pc.atSeat !== undefined && pc.atSeat === mySeatResolved) {
-                          tapRemoteCard(board.playerId, pc.instanceId, !pc.tapped)
-                        }
-                      }}
-                      gameCard={{
-                        instanceId: pc.instanceId,
-                        scryfallId: pc.scryfallId,
-                        zone: 'battlefield',
-                        tapped: pc.tapped,
-                        x: pc.x,
-                        y: pc.y,
-                        counters: pc.counters,
-                        ptCounters: pc.ptCounters,
-                        showBackFace: pc.showBackFace,
-                        isToken: pc.isToken,
-                        faceDown: pc.faceDown,
-                      }}
-                      snapshot={pc.faceDown ? undefined : snapshotFor(pc.scryfallId)}
-                    />
-                    {pc.isToken && <span className="playtest-card__token-badge" title="Token">T</span>}
-                    {/* Only for a card sitting on OUR quadrant — the same cards F can flip, and
-                        for the same reason: it is ours to handle while it is here. The flip
-                        itself happens on its owner's client. */}
-                    {!pc.faceDown && pc.atSeat !== undefined && pc.atSeat === mySeatResolved && mpActive && isFlippable(pc.scryfallId) && (
-                      <FlipFaceButton showingBack={!!pc.showBackFace} onFlip={() => flipRemoteCard(board.playerId, pc.instanceId)} />
-                    )}
-                    <CounterPileStack
-                      items={(pc.counters ?? []).map((p) => ({ id: p.id, color: p.color, text: counterPileLabel(p), name: counterPileName(p.color) }))}
-                      side="left"
-                    />
-                    <CounterPileStack
-                      items={(pc.ptCounters ?? []).map((p) => ({ id: p.id, color: p.color, text: formatPtCounters(p) }))}
-                      side="right"
-                    />
-                  </div>
-                  )
-                })
-              })}
-
-            {/* Your own battlefield — interactive, offset into your quadrant. */}
-            {battlefield.map((gameCard) => {
-              // Same displaySeat-vs-trueOwnerSeat comparison as the opponent-board loop above —
-              // a card of mine that got relocated (not given) onto someone else's quadrant should
-              // still ring in my color, not just a card that was actually given away.
-              const trueOwnerSeat = gameCard.ownerSeat ?? mySeatResolved
-              const foreign = (gameCard.atSeat ?? mySeatResolved) !== trueOwnerSeat
-              const isSelected = selectedIds.has(gameCard.instanceId)
-              const groupOffsets =
-                isSelected && selectedIds.size > 1
-                  ? battlefield
-                      .filter((c) => c.instanceId !== gameCard.instanceId && selectedIds.has(c.instanceId))
-                      .map((c) => ({
-                        instanceId: c.instanceId,
-                        dx: (c.x ?? 0) - (gameCard.x ?? 0),
-                        dy: (c.y ?? 0) - (gameCard.y ?? 0),
-                      }))
-                  : undefined
-              // Usually myOrigin, unless another player dragged this card of ours onto a
-              // different quadrant (gameCard.atSeat) — see RECEIVE_RELOCATED_CARD.
-              const cardOrigin = inPod && gameCard.atSeat !== undefined ? seatOrigin(gameCard.atSeat, CANVAS_W, CANVAS_H) : myOrigin
-              const pos = mirror((gameCard.x ?? 0) + cardOrigin.x, (gameCard.y ?? 0) + cardOrigin.y, cardW, cardH)
-              return (
-              <div
-                key={gameCard.instanceId}
-                className={`playtest__battlefield-card ${foreign ? 'is-foreign' : ''} ${highlightedIds.has(gameCard.instanceId) ? 'is-highlighted' : ''} ${counterDropTargetId === gameCard.instanceId ? 'is-counter-drop-target' : ''}`}
-                // See the opponent-card loop's matching title="" a bit above — same fix, same
-                // reason: without it, this card's own tooltip is the battlefield surface's
-                // "Alt+click to ping/right-click to create a token" hint, which doesn't apply here.
-                title=""
-                style={{
-                  left: pos.x,
-                  top: pos.y,
-                  ...(foreign ? { '--owner-color': SEAT_COLORS[trueOwnerSeat] } : {}),
-                } as CSSProperties}
-                onMouseEnter={() => setHoveredInstanceId(gameCard.instanceId)}
-                onMouseLeave={() => setHoveredInstanceId((cur) => (cur === gameCard.instanceId ? null : cur))}
-                onDragOver={(event) => {
-                  if (isDraggingCounterPile(event)) event.preventDefault()
-                }}
-                onDragEnter={(event) => {
-                  if (!isDraggingCounterPile(event)) return
-                  setCounterDropTargetId(gameCard.instanceId)
-                }}
-                onDragLeave={(event) => {
-                  if (!isDraggingCounterPile(event)) return
-                  setCounterDropTargetId((cur) => (cur === gameCard.instanceId ? null : cur))
-                }}
-                onDrop={(event) => handleCounterPileDrop(event, gameCard.instanceId)}
-              >
-                <PlaytestCard
-                  chip={boardChips}
-                  gameCard={gameCard}
-                  snapshot={snapshotFor(gameCard.scryfallId)}
-                  onClick={(event) => handleBattlefieldCardClick(gameCard, event)}
-                  onContextMenu={(event) => setContextMenu({ instanceId: gameCard.instanceId, x: event.clientX, y: event.clientY })}
-                  entering={enteringIds.has(gameCard.instanceId)}
-                  selected={isSelected}
-                  groupOffsets={groupOffsets}
-                  foil={foilFor(gameCard.scryfallId)}
-                />
-                {gameCard.isToken && <span className="playtest-card__token-badge" title="Token">T</span>}
-                {isFlippable(gameCard.scryfallId) && (
-                  <FlipFaceButton showingBack={!!gameCard.showBackFace} onFlip={() => dispatch({ type: 'FLIP_CARD', instanceId: gameCard.instanceId })} />
-                )}
-                <CounterPileStack
-                  items={(gameCard.counters ?? []).map((p) => ({
-                    id: p.id,
-                    color: p.color,
-                    text: counterPileLabel(p),
-                    name: counterPileName(p.color),
-                    value: p.value,
-                  }))}
-                  side="left"
-                  sourceInstanceId={gameCard.instanceId}
-                  onAdjust={(pileId, delta) => {
-                    // A keyword marker (Flying, Hexproof…) is there or it isn't: taking the last
-                    // one off removes the chip, where it used to read "FLY×0" and then "FLY×-1".
-                    const pile = gameCard.counters?.find((p) => p.id === pileId)
-                    if (pile && isKeywordCounter(pile.color) && pile.value + delta <= 0) {
-                      dispatch({ type: 'REMOVE_COUNTER_PILE', instanceId: gameCard.instanceId, pileId })
-                      return
-                    }
-                    dispatch({ type: 'ADJUST_COUNTER_PILE', instanceId: gameCard.instanceId, pileId, delta })
-                  }}
-                  onRemove={(pileId) => dispatch({ type: 'REMOVE_COUNTER_PILE', instanceId: gameCard.instanceId, pileId })}
-                />
-                <PtCounterPileStack
-                  items={gameCard.ptCounters ?? []}
-                  side="right"
-                  sourceInstanceId={gameCard.instanceId}
-                  onAdjust={(pileId, powerDelta, toughnessDelta) =>
-                    dispatch({ type: 'ADJUST_PT_COUNTER_PILE', instanceId: gameCard.instanceId, pileId, powerDelta, toughnessDelta })
-                  }
-                  onRemove={(pileId) => dispatch({ type: 'REMOVE_PT_COUNTER_PILE', instanceId: gameCard.instanceId, pileId })}
-                />
-              </div>
-              )
-            })}
+            {/* Cards attached to another player's card first, so they're drawn behind it. */}
+            {inPod && opponentBoards.flatMap((board) => board.battlefield.filter((pc) => drawnUnder(pc.instanceId)).map((pc) => renderOpponentCard(board, pc)))}
+            {battlefield.filter((c) => drawnUnder(c.instanceId)).map(renderOwnCard)}
+            {inPod && opponentBoards.flatMap((board) => board.battlefield.filter((pc) => !drawnUnder(pc.instanceId)).map((pc) => renderOpponentCard(board, pc)))}
+            {battlefield.filter((c) => !drawnUnder(c.instanceId)).map(renderOwnCard)}
             {/* Eliminated-seat scrim — rendered after every card block so it sits visually on top
                 (DOM order, not z-index) of that quadrant's cards, dimming the whole board at a
                 glance without blocking interaction with it (pointer-events: none — an eliminated
@@ -4016,7 +4431,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                 handlePassTurn/isEliminated above). */}
             {inPod &&
               tableSeats.filter((seat) => isEliminated(seat)).map((seat) => {
-                const seatOrig = seatOrigin(seat, CANVAS_W, CANVAS_H)
+                const seatOrig = originOf(seat)
                 const o = mirror(seatOrig.x, seatOrig.y, CANVAS_W, CANVAS_H)
                 return (
                   <div
@@ -4028,7 +4443,29 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                   </div>
                 )
               })}
-            {dragPreview?.map((p, i) => {
+            {tableCounters.map((c) => {
+              const { w, h } = TABLE_COUNTER_SIZE
+              const pos = mirror(c.x, c.y, w, h)
+              return (
+                <TableCounterToken
+                  key={c.id}
+                  counter={c}
+                  left={pos.x}
+                  top={pos.y}
+                  zoom={camera.zoom}
+                  startNaming={namingCounterId === c.id}
+                  onNamed={() => setNamingCounterId(null)}
+                  onAdjust={(delta) => changeTableCounters({ kind: 'adjust', id: c.id, delta })}
+                  onEdit={(patch) => changeTableCounters({ kind: 'edit', id: c.id, ...patch })}
+                  onMove={(left, top) => {
+                    const at = mirror(left, top, w, h)
+                    changeTableCounters({ kind: 'edit', id: c.id, ...clampCounter(at.x, at.y) })
+                  }}
+                  onRemove={() => changeTableCounters({ kind: 'remove', id: c.id })}
+                />
+              )
+            })}
+            {dragPreview?.cards.map((p, i) => {
               const pos = mirror(p.x, p.y, cardW, cardH)
               return (
                 <div
@@ -4075,7 +4512,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
               every seat, yours interactive — fixed to the screen, never anchored to the table,
               so it can't read as part of the battlefield no matter how the camera pans/zooms.
               Solo is just a pod of one: same card, no opponent cards listed below it. */}
-          <div className="playtest__player-panel">
+          <div className={`playtest__player-panel ${inPod && tableSeats.length > REGULAR_TABLE_PLAYERS ? 'is-big-pod' : ''}`}>
             <SeatOverlay
               seat={mySeatResolved}
               name={playerName}
@@ -4161,6 +4598,9 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                   isSelf={false}
                   onFocus={() => centerOnSeat(board.seat)}
                   onViewZone={(zone) => setOppZoneView({ playerId: board.playerId, zone })}
+                  libraryCount={board.libraryCount}
+                  onSearchLibrary={mpActive ? () => searchLibraryOf(board) : undefined}
+                  activity={activityAt(board.seat)}
                 />
               ))}
           </div>
@@ -4257,6 +4697,21 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           />
         )}
 
+        {confirmAsk && (
+          <ConfirmModal
+            title={confirmAsk.title}
+            message={confirmAsk.message}
+            confirmLabel="Yes"
+            cancelLabel="No"
+            harmless
+            onConfirm={() => {
+              confirmAsk.onYes()
+              setConfirmAsk(null)
+            }}
+            onCancel={() => setConfirmAsk(null)}
+          />
+        )}
+
         {peekedLibraryCards.length > 0 && (
           <div className="library-peek-tray">
             <div className="library-peek-tray__header">
@@ -4283,12 +4738,8 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
             count={library.length}
             onClick={library.length > 0 ? handleDraw : undefined}
             onContextMenu={(event) => openZoneDrawer('library', event)}
-            // Cards dragged in from hand (e.g. putting back mulligan discards) go to the bottom —
-            // dropping them on top would hand the player free knowledge of their next draw.
-            // Battlefield cards returned to the library (an explicit "put on top" effect) keep
-            // going to the top, matching the same option already offered by that card's own
-            // right-click menu.
-            onDropCard={(data) => dropToZone('library', data.fromZone === 'hand' ? 'bottom' : 'top')(data)}
+            onDropCard={dropToZone('library', 'top')}
+            activity={myPileActivity('library')}
             onMouseEnter={() => setLibraryHovered(true)}
             onMouseLeave={() => setLibraryHovered(false)}
           >
@@ -4320,6 +4771,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
             onClick={() => setViewerZone('graveyard')}
             onContextMenu={(event) => openZoneDrawer('graveyard', event)}
             onDropCard={dropToZone('graveyard')}
+            activity={myPileActivity('graveyard')}
           >
             {graveyardTop && (
               <PlaytestCard
@@ -4337,6 +4789,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
             onClick={() => setViewerZone('exile')}
             onContextMenu={(event) => openZoneDrawer('exile', event)}
             onDropCard={dropToZone('exile')}
+            activity={myPileActivity('exile')}
           >
             {exileTop && (
               <PlaytestCard
@@ -4357,6 +4810,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                   foil={foilFor(commandTop.scryfallId)}
                 />
               )}
+              {command.length > 1 && <FlipFaceButton showingBack={false} label="Show your other commander" onFlip={showNextCommander} />}
             </ZonePile>
           )}
           {commanders.length > 0 && (
@@ -4484,7 +4938,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
                   groupOffsets={handGroupOffsets}
                 />
                 {isFlippable(gameCard.scryfallId) && (
-                  <FlipFaceButton showingBack={!!gameCard.showBackFace} onFlip={() => dispatch({ type: 'FLIP_CARD', instanceId: gameCard.instanceId })} />
+                  <FlipFaceButton showingBack={!!gameCard.showBackFace} onFlip={() => dispatch(flipAction(gameCard.instanceId))} />
                 )}
               </div>
             )
@@ -4585,6 +5039,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           mySeat={mySeat}
           myName={playerName}
           boards={[...boards.values()]}
+          seats={tableSeats}
           onHost={() => {
             mpHost().catch(() => {})
           }}
@@ -4649,12 +5104,49 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           )
         })()}
 
-      {copyCardMenu && (
+      {cardMenu && <CardContextMenu x={cardMenu.x} y={cardMenu.y} actions={opponentCardActions(cardMenu.card)} onClose={() => setCardMenu(null)} />}
+
+      {counterMenu && (
         <CardContextMenu
-          x={copyCardMenu.x}
-          y={copyCardMenu.y}
-          actions={[{ label: 'Copy as Token', onSelect: () => copyCardAsToken(copyCardMenu.scryfallId) }]}
-          onClose={() => setCopyCardMenu(null)}
+          x={counterMenu.x}
+          y={counterMenu.y}
+          actions={[
+            ...TABLE_COUNTER_PRESETS.map((preset) => ({ label: preset.label, onSelect: () => placeTableCounter(preset) })),
+            { label: 'Custom…', onSelect: () => placeTableCounter({ label: 'Counter', color: 'colorless' }, true) },
+          ]}
+          onClose={() => setCounterMenu(null)}
+        />
+      )}
+
+      {searchedLibrary && (
+        <ZoneViewerModal
+          label={`${boards.get(searchedLibrary.playerId)?.name ?? 'Their'}'s Library`}
+          entries={(searchedLibrary.cards ?? []).map((c) => ({
+            gameCard: { instanceId: c.instanceId, scryfallId: c.scryfallId, zone: 'library', tapped: false },
+            snapshot: snapshotFor(c.scryfallId),
+          }))}
+          moves={theirLibraryMoves(searchedLibrary.playerId)}
+          note={searchedLibrary.cards === null ? 'Waiting for their library…' : undefined}
+          onClose={() => {
+            setShuffleTheirs({ playerId: searchedLibrary.playerId, name: boards.get(searchedLibrary.playerId)?.name ?? 'their' })
+            setSearchedLibrary(null)
+          }}
+          searchable
+          docked
+        />
+      )}
+
+      {shuffleTheirs && (
+        <ShuffleAsk
+          whose={shuffleTheirs.name}
+          onShuffle={() => {
+            endLibrarySearch(shuffleTheirs.playerId, true)
+            setShuffleTheirs(null)
+          }}
+          onClose={() => {
+            endLibrarySearch(shuffleTheirs.playerId, false)
+            setShuffleTheirs(null)
+          }}
         />
       )}
 
@@ -4698,7 +5190,7 @@ function PlaytestView({ onClose, closeLabel = 'Exit Playtest', tableGame = null,
           tokens={deckTokens}
           onPick={(scryfallId) => {
             const { x, y } = tokenSpawnPoint ?? autoPosition()
-            dispatch({ type: 'ADD_TOKEN', scryfallId, x, y })
+            dispatch({ type: 'ADD_TOKEN', scryfallId, x, y, loyalty: printedLoyalty(snapshotFor(scryfallId)) })
             playCue('create-token')
             // The modal stays open for multiple picks — nudge the spawn point each time so a
             // right-click session's tokens fan out instead of stacking exactly on top of each other.

@@ -35,11 +35,13 @@ type Props = {
   onMouseEnter?: () => void
   onMouseLeave?: () => void
   tutorialId?: string
+  /** Another player is looking through this pile, in a few words ("Sam is searching"). */
+  activity?: string
   children?: ReactNode
 }
 
 /** A stacked zone (library, graveyard, exile, command): shows its top card (or a card back), its count, and accepts drops. */
-function ZonePile({ kind, label, count, onClick, onContextMenu, onDropCard, onMouseEnter, onMouseLeave, tutorialId, children }: Props) {
+function ZonePile({ kind, label, count, onClick, onContextMenu, onDropCard, onMouseEnter, onMouseLeave, tutorialId, activity, children }: Props) {
   function handleDrop(event: DragEvent) {
     event.preventDefault()
     const data = getGameDragData(event)
@@ -59,6 +61,7 @@ function ZonePile({ kind, label, count, onClick, onContextMenu, onDropCard, onMo
         <span className="zone-pile__name">{label}</span>
         <span className="zone-pile__count">{count}</span>
       </span>
+      {activity && <span className="zone-activity">{activity}</span>}
       <div
         className={`zone-pile__slot ${onClick ? 'is-clickable' : ''}`}
         role={onClick ? 'button' : undefined}

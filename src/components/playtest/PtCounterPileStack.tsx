@@ -10,6 +10,8 @@ type Props = {
   /** The battlefield card these piles live on — only needed to tag an outgoing drag with where
    *  it came from (see `sourceInstanceId` doc below); a static stack has nothing to drag. */
   sourceInstanceId?: string
+  /** That card's owner, when it's another player's. */
+  sourcePlayerId?: string
   /** Present only for your own battlefield cards — omitting it renders a static, non-interactive
    *  stack. Power and toughness move independently (see gameReducer's ADJUST_PT_COUNTER_PILE doc)
    *  so a default +1/+1 pile can be nudged to an asymmetric bonus like +1/+0 for an Equipment. */
@@ -23,7 +25,7 @@ type Props = {
  *  click target that adjusts both at once, for the common symmetric case. Interactive chips are
  *  also draggable onto another of your own battlefield cards to move the whole pile there — see
  *  PlaytestView's per-card onDrop and gameReducer's MOVE_PT_COUNTER_PILE. */
-function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove }: Props) {
+function PtCounterPileStack({ items, side, sourceInstanceId, sourcePlayerId, onAdjust, onRemove }: Props) {
   const { middleClick, prompt } = useNumberEntry()
   if (items.length === 0) return null
   const interactive = !!onAdjust
@@ -45,7 +47,7 @@ function PtCounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove 
             interactive && sourceInstanceId
               ? (event: DragEvent) => {
                   stop(event)
-                  setCounterDragData(event, { fromInstanceId: sourceInstanceId, pileId: item.id, kind: 'pt' })
+                  setCounterDragData(event, { fromInstanceId: sourceInstanceId, fromPlayerId: sourcePlayerId, pileId: item.id, kind: 'pt' })
                 }
               : undefined
           }

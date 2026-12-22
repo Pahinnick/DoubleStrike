@@ -20,6 +20,7 @@ export type CardFace = {
   artist?: string
   power?: string
   toughness?: string
+  loyalty?: string
 }
 
 /** An entry in Scryfall's `all_parts` — a card related to this one (its tokens, meld halves, combo
@@ -64,6 +65,8 @@ export type ScryfallCard = {
   /** Printed power/toughness as strings — Scryfall uses strings because of values like '*' or '1+*'. */
   power?: string
   toughness?: string
+  /** A planeswalker's printed starting loyalty ('4', or 'X'). */
+  loyalty?: string
   image_uris?: ImageUris
   card_faces?: CardFace[]
   /** Credited illustrator. Double-faced cards carry it per face instead. */

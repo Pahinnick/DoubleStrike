@@ -37,8 +37,10 @@ export type BracketFacts = {
   fastManaGameChangers: string[]
   massLandDenial: string[]
   extraTurns: string[]
-  /** Each entry is the card names of one two-card combo. */
+  /** Each entry is the pieces of one two-card combo, the commander included. */
   twoCardCombos: string[][]
+  /** Winning combos that need three pieces. Shown for information; needing three cards doesn't raise the bracket. */
+  threeCardCombos: string[][]
   /** Combos that take infinite or repeated extra turns, by card names. */
   extraTurnCombos: string[][]
 }
@@ -59,6 +61,28 @@ function cardName(entry: unknown): string | null {
   return typeof entry.card.name === 'string' ? entry.card.name : null
 }
 
+/** What a combo needs: its cards, then its open requirements ("any Mana Dork"). `count` is how many
+ *  cards that is, commander included. */
+function comboPieces(combo: Record<string, unknown>): { names: string[]; count: number } {
+  let count = 0
+  const label = (entry: unknown, name: string) => {
+    const quantity = isRecord(entry) && typeof entry.quantity === 'number' ? entry.quantity : 1
+    count += quantity
+    return quantity > 1 ? `${quantity}× ${name}` : name
+  }
+  const cards: string[] = []
+  for (const use of Array.isArray(combo.uses) ? combo.uses : []) {
+    const name = cardName(use)
+    if (name) cards.push(label(use, name))
+  }
+  const open: string[] = []
+  for (const need of Array.isArray(combo.requires) ? combo.requires : []) {
+    const template = isRecord(need) && isRecord(need.template) ? need.template.name : null
+    open.push(label(need, typeof template === 'string' ? `any ${template}` : 'another card'))
+  }
+  return { names: [...unique(cards), ...unique(open)], count }
+}
+
 function unique(names: string[]): string[] {
   return [...new Set(names)].sort((a, b) => a.localeCompare(b))
 }
@@ -73,7 +97,7 @@ export function withGameChangers(facts: BracketFacts, cardNames: Iterable<string
 /** Pulls BracketFacts out of an /estimate-bracket response. Anything malformed is skipped.
  *  Spellbook's own Game Changer flags are kept only as a fallback; see withGameChangers. */
 export function parseBracketResponse(raw: unknown): BracketFacts {
-  const facts: BracketFacts = { gameChangers: [], fastManaGameChangers: [], massLandDenial: [], extraTurns: [], twoCardCombos: [], extraTurnCombos: [] }
+  const facts: BracketFacts = { gameChangers: [], fastManaGameChangers: [], massLandDenial: [], extraTurns: [], twoCardCombos: [], threeCardCombos: [], extraTurnCombos: [] }
   if (!isRecord(raw)) throw new Error('Unexpected bracket response')
 
   for (const entry of Array.isArray(raw.cards) ? raw.cards : []) {
@@ -85,12 +109,17 @@ export function parseBracketResponse(raw: unknown): BracketFacts {
   }
 
   for (const entry of Array.isArray(raw.combos) ? raw.combos : []) {
-    if (!isRecord(entry) || !isRecord(entry.combo) || !Array.isArray(entry.combo.uses)) continue
-    const names = unique(entry.combo.uses.map(cardName).filter((n): n is string => !!n))
+    if (!isRecord(entry) || !isRecord(entry.combo)) continue
+    const { names, count } = comboPieces(entry.combo)
     if (names.length === 0) continue
     // "relevant" is Spellbook's flag for a combo that actually wins or locks the game, as opposed
     // to, say, an infinite but harmless loop.
-    if (entry.definitelyTwoCard === true && entry.relevant === true) facts.twoCardCombos.push(names)
+    // Its "definitelyTwoCard" leaves the commander out of the count, so commander + two cards is
+    // flagged too: the pieces are counted here as well.
+    if (entry.relevant === true) {
+      if (entry.definitelyTwoCard === true && count <= 2) facts.twoCardCombos.push(names)
+      else if (count === 3) facts.threeCardCombos.push(names)
+    }
     if (entry.extraTurn === true) facts.extraTurnCombos.push(names)
   }
 

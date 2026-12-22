@@ -107,6 +107,7 @@ function BracketSummary({ state }: Props) {
                 names={facts.fastManaGameChangers ?? []}
               />
               <CardList title="Two-card combos" names={facts.twoCardCombos.map((c) => c.join(' + '))} />
+              <CardList title="Three-card combos" names={facts.threeCardCombos.map((c) => c.join(' + '))} />
               <CardList title="Mass land denial" names={facts.massLandDenial} />
               <CardList title="Extra turns" names={facts.extraTurns} />
               <CardList title="Extra turn combos" names={facts.extraTurnCombos.map((c) => c.join(' + '))} />

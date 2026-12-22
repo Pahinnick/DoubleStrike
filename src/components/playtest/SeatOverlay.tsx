@@ -104,6 +104,12 @@ type Props = {
   onCommanderDamageFrom?: (fromSeat: number, delta: number) => void
   onFloatingManaChange?: (color: ManaColorKey, delta: number) => void
   onClearFloatingMana?: () => void
+  /** Cards left in this seat's library; absent from an older version's board. */
+  libraryCount?: number
+  /** Search this seat's library (pod opponents). */
+  onSearchLibrary?: () => void
+  /** Zones of this seat's that someone is looking through right now, with what they're doing. */
+  activity?: { zone: 'library' | 'graveyard' | 'exile'; text: string }[]
   /** Open a read-only view of this seat's graveyard/exile/revealed-hand (pod opponents). */
   onViewZone?: (zone: 'graveyard' | 'exile' | 'hand') => void
 }
@@ -303,7 +309,16 @@ function SeatOverlay({
   onFloatingManaChange,
   onClearFloatingMana,
   onViewZone,
+  libraryCount,
+  onSearchLibrary,
+  activity = [],
 }: Props) {
+  const activityIn = (zone: 'library' | 'graveyard' | 'exile') =>
+    activity.filter((a) => a.zone === zone).map((a) => (
+      <span key={a.text} className="zone-activity">
+        {a.text}
+      </span>
+    ))
   const seatColor = SEAT_COLORS[seat]
   // Real Commander rules: 0 or below is out, same as a voluntary Scoop — see PlaytestView's
   // isEliminated for the same combined check used by turn rotation (handlePassTurn) and the
@@ -427,6 +442,12 @@ function SeatOverlay({
         />
         {onViewZone && (
           <div className="playtest__seat-zones">
+            {onSearchLibrary && (
+              <button type="button" className="playtest__seat-zone" onClick={onSearchLibrary} disabled={libraryCount === 0} title={`Search ${name}'s library`}>
+                LIB {libraryCount ?? ''}
+              </button>
+            )}
+            {activityIn('library')}
             <button
               type="button"
               className="playtest__seat-zone"
@@ -436,6 +457,7 @@ function SeatOverlay({
             >
               GY {graveyardCount}
             </button>
+            {activityIn('graveyard')}
             <button
               type="button"
               className="playtest__seat-zone"
@@ -445,6 +467,7 @@ function SeatOverlay({
             >
               EX {exileCount}
             </button>
+            {activityIn('exile')}
             {handRevealed && (
               <button
                 type="button"

@@ -106,7 +106,11 @@ export function useCardSnapshots(ids: string[]): [Map<string, CardSnapshot>, () 
       const idsToFetch: string[] = []
       results.forEach((stored, index) => {
         const id = ids[index]
-        const snapshot = stored ?? sessionSnapshots.get(id)
+        // What this session fetched beats an out-of-date copy on disk. Another part of the app may
+        // have refreshed this card moments ago with its save still on the way: reading the old copy
+        // then, with the id already marked as refreshed, kept it out of date all session, which is
+        // how a deck could go without its emblems in Create Token.
+        const snapshot = stored && !isSnapshotStale(stored) ? stored : (sessionSnapshots.get(id) ?? stored)
         if (snapshot) {
           map.set(id, snapshot)
           if (isSnapshotStale(snapshot) && !refreshedIds.has(id)) idsToFetch.push(id)

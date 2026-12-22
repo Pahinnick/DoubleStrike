@@ -20,9 +20,11 @@ import type { DraftConfigPayload, DraftMatchStatus, DraftResumeMessage } from '.
 import {
   HOST_SEAT,
   MAX_PLAYERS,
+  REGULAR_TABLE_PLAYERS,
   PROTOCOL_VERSION,
   type GivenCard,
   type NetMessage,
+  type PlayerRequestMessage,
   type PublicBoard,
   type RollResult,
   type Seat,
@@ -34,9 +36,10 @@ import {
   roomCodeToPeerId,
   serialize,
 } from './protocol'
+import { applyTableCounterOp, type TableCounter, type TableCounterOp } from './tableCounters'
 
 /** Payload delivered to the `cardRelocated` listener — see RelocateCardMessage. */
-export type RelocatedCard = { instanceId: string; x: number; y: number; atSeat?: Seat }
+export type RelocatedCard = { instanceId: string; x: number; y: number; atSeat?: Seat; attachTo?: string }
 
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'closed' | 'error'
 
@@ -98,6 +101,10 @@ export type PeerConnectionEvents = {
   /** The shared table radio's station changed (including relayed ones, and the host's replay
    *  of its cached value to a newly-joined guest). Null means it's off. */
   radio: (station: string | null) => void
+  /** Another player's request of us, or their answer to ours (see PlayerRequestMessage). */
+  request: (msg: PlayerRequestMessage) => void
+  /** The counters on the table changed, or the host sent us its list. */
+  tableCounters: (counters: TableCounter[]) => void
   /** Someone in the pod is on an incompatible PROTOCOL_VERSION, so their messages are being
    *  dropped. parseMessage has always distinguished this from plain garbage ("the latter is
    *  worth surfacing", per its doc) but nothing ever acted on the distinction — the symptom was
@@ -149,6 +156,7 @@ type GuestRecord = {
   seat: Seat | null
   playerId?: string // learned from HELLO
   name?: string // learned from HELLO — only needed for the draft lobby roster today
+  bigTable?: boolean // learned from HELLO — can show more than four seats
 }
 
 /**
@@ -273,6 +281,8 @@ export class PeerConnection {
   // Cached like lastActiveSeat so a late joiner hears whatever station is already playing
   // instead of silence until someone happens to change it.
   private lastRadioStation: string | null = null
+  /** The table's counters: the host's list is the real one, a guest's is its latest copy. */
+  private tableCounters: TableCounter[] = []
 
   // Guest state: the single connection to the host.
   private hostConn: DataConnection | null = null
@@ -315,6 +325,8 @@ export class PeerConnection {
     welcomed: new Set(),
     guestSeated: new Set(),
     radio: new Set(),
+    request: new Set(),
+    tableCounters: new Set(),
     draftRoster: new Set(),
     draftConfig: new Set(),
     draftStart: new Set(),
@@ -332,8 +344,8 @@ export class PeerConnection {
     versionMismatch: new Set(),
   }
 
-  /** Room capacity, host included — the VTT pod's 4 by default; draft rooms pass
-   *  DRAFT_MAX_PLAYERS (6). Only the host enforces it (connection cap + seat assignment). */
+  /** Room capacity, host included — the VTT pod's MAX_PLAYERS by default; draft match
+   *  rooms pass 2. Only the host enforces it (connection cap + seat assignment). */
   private readonly maxPlayers: number
   /** Extra connections the room accepts beyond its seats: people who joined while every seat was
    *  taken. They see the table and take a seat once one opens (DRAFT_SEAT_REQUEST). 0 (the
@@ -556,6 +568,14 @@ export class PeerConnection {
     conn.on('error', () => this.dropGuest(conn.peer))
   }
 
+  /** A pod only grows past the regular table while everyone in it, the newcomer included, runs a
+   *  version that can draw the bigger one (see HelloMessage.bigTable). Draft rooms have no table. */
+  private everyoneCanSee(seat: Seat, occupied: readonly Seat[], newcomerCan: boolean): boolean {
+    if (this.seatOrder !== SEAT_JOIN_ORDER) return true
+    const isBig = [...occupied, seat].some((s) => s >= REGULAR_TABLE_PLAYERS)
+    return !isBig || (newcomerCan && [...this.guests.values()].every((g) => g.seat === null || g.bigTable))
+  }
+
   /** Drops every guest record whose connection is no longer open. Records are only ever created
    *  in acceptGuest's 'open' handler, so a closed one here is genuinely finished, never a
    *  connection still mid-handshake. Ids are collected first rather than dropped mid-iteration,
@@ -609,7 +629,8 @@ export class PeerConnection {
         const reclaimable = preferred !== undefined && !occupied.includes(preferred) ? preferred : null
         // Once a draft has started, packs belong to specific seats: only someone returning to
         // their own seat gets in — a newcomer would just take an empty seat nobody dealt to.
-        const seat = msg.watch ? null : reclaimable ?? (this.seatsLocked ? null : nextFreeSeat(occupied, this.seatOrder))
+        const free = reclaimable ?? (this.seatsLocked ? null : nextFreeSeat(occupied, this.seatOrder))
+        const seat = msg.watch || (free !== null && !this.everyoneCanSee(free, occupied, !!msg.bigTable)) ? null : free
         // Every seat taken: a room that allows it keeps them in, seatless, until one opens.
         if (seat === null && (this.seatsLocked || this.maxSpectators === 0)) {
           conn.close()
@@ -618,6 +639,7 @@ export class PeerConnection {
         record.playerId = msg.playerId
         record.seat = seat
         record.name = msg.name
+        record.bigTable = !!msg.bigTable
         if (seat !== null) this.lastSeatByPlayerId.set(msg.playerId, seat)
         // Tell the guest its seat, then replay every board we already know so it
         // sees a populated table immediately instead of empty quadrants.
@@ -637,6 +659,7 @@ export class PeerConnection {
         // Sent even when it's off: a guest rejoining after the radio was switched off while it
         // was away would otherwise keep playing the old station to a silent table.
         this.sendTo(conn, { type: 'RADIO', v: PROTOCOL_VERSION, station: this.lastRadioStation })
+        this.sendTo(conn, { type: 'TABLE_COUNTERS', v: PROTOCOL_VERSION, counters: this.tableCounters })
         this.broadcastRoster()
         if (seat !== null) this.emit('guestSeated', msg.playerId, seat)
         // Also catch up every OTHER already-connected guest, not just the (re)joining one: a
@@ -703,6 +726,18 @@ export class PeerConnection {
         // A guest is asking whoever holds their card to hand it back; route it to the holder.
         this.deliverReclaim(msg)
         break
+      case 'CARD_COUNTERS':
+        this.deliverRequest(msg)
+        break
+      case 'LIBRARY_LOOK':
+      case 'LIBRARY_CARDS':
+      case 'LIBRARY_MOVE':
+        // Stamped with who really sent it, so nobody can search a library in someone else's name.
+        this.deliverRequest({ ...msg, fromPlayerId: record.playerId! })
+        break
+      case 'TABLE_COUNTER_OP':
+        this.changeTableCounters(msg.op)
+        break
       case 'ROLL': {
         // Stamped with who really sent it: these carry the roller's id and name, and a guest
         // could otherwise roll a 20 "as" anyone at the table.
@@ -759,6 +794,7 @@ export class PeerConnection {
         if (msg.turn !== undefined) this.lastTurn = msg.turn
         if (msg.firstSeat !== undefined) this.lastFirstSeat = msg.firstSeat
         this.emit('turnPass', msg.activeSeat, msg.turn, msg.firstSeat)
+        this.changeTableCounters({ kind: 'newTurn' })
         const targets = relayTargets([...this.guests.keys()], conn.peer)
         for (const peerId of targets) {
           const target = this.guests.get(peerId)
@@ -905,7 +941,7 @@ export class PeerConnection {
   /** Deliver a RELOCATE_CARD to its target board's owner, same routing as deliverGive. */
   private deliverRelocate(msg: Extract<NetMessage, { type: 'RELOCATE_CARD' }>) {
     if (msg.toPlayerId === this.local.playerId) {
-      this.emit('cardRelocated', { instanceId: msg.instanceId, x: msg.x, y: msg.y, atSeat: msg.atSeat })
+      this.emit('cardRelocated', { instanceId: msg.instanceId, x: msg.x, y: msg.y, atSeat: msg.atSeat, attachTo: msg.attachTo })
       return
     }
     const conn = this.findGuestConn(msg.toPlayerId)
@@ -960,6 +996,25 @@ export class PeerConnection {
     }
     const conn = this.findGuestConn(msg.toPlayerId)
     if (conn) this.sendTo(conn, msg)
+  }
+
+  /** Hand a player's request to whoever it's for, same routing as deliverReclaim. */
+  private deliverRequest(msg: PlayerRequestMessage) {
+    if (msg.toPlayerId === this.local.playerId) {
+      this.emit('request', msg)
+      return
+    }
+    const conn = this.findGuestConn(msg.toPlayerId)
+    if (conn) this.sendTo(conn, msg)
+  }
+
+  /** Host: apply a change to the table's counters and send everyone the new list. */
+  private changeTableCounters(op: TableCounterOp) {
+    const next = applyTableCounterOp(this.tableCounters, op)
+    if (next === this.tableCounters) return
+    this.tableCounters = next
+    this.emit('tableCounters', next)
+    for (const guest of this.guests.values()) this.sendTo(guest.conn, { type: 'TABLE_COUNTERS', v: PROTOCOL_VERSION, counters: next })
   }
 
   private dropGuest(peerId: string) {
@@ -1047,6 +1102,7 @@ export class PeerConnection {
             v: PROTOCOL_VERSION,
             playerId: this.local.playerId,
             key: this.joinKey,
+            bigTable: true,
             name: this.local.name,
             deckFormat: this.local.deckFormat,
             ...(this.watch ? { watch: true } : {}),
@@ -1246,7 +1302,7 @@ export class PeerConnection {
       case 'RELOCATE_CARD':
         // The host delivered a reposition meant for one of our own cards.
         if (msg.toPlayerId === this.local.playerId) {
-          this.emit('cardRelocated', { instanceId: msg.instanceId, x: msg.x, y: msg.y, atSeat: msg.atSeat })
+          this.emit('cardRelocated', { instanceId: msg.instanceId, x: msg.x, y: msg.y, atSeat: msg.atSeat, attachTo: msg.attachTo })
         }
         break
       case 'TAP_CARD':
@@ -1299,6 +1355,16 @@ export class PeerConnection {
         break
       case 'RADIO':
         this.emit('radio', msg.station)
+        break
+      case 'CARD_COUNTERS':
+      case 'LIBRARY_LOOK':
+      case 'LIBRARY_CARDS':
+      case 'LIBRARY_MOVE':
+        if (msg.toPlayerId === this.local.playerId) this.emit('request', msg)
+        break
+      case 'TABLE_COUNTERS':
+        this.tableCounters = msg.counters
+        this.emit('tableCounters', msg.counters)
         break
       case 'DRAFT_ROSTER':
         this.emit('draftRoster', msg.roster)
@@ -1383,8 +1449,8 @@ export class PeerConnection {
    * directed routing as giveCard: the host delivers directly, a guest sends to the
    * host, which routes it on to the card's actual owner.
    */
-  relocateCard(toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat): void {
-    const msg: NetMessage = { type: 'RELOCATE_CARD', v: PROTOCOL_VERSION, toPlayerId, instanceId, x, y, atSeat }
+  relocateCard(toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat, attachTo?: string): void {
+    const msg: NetMessage = { type: 'RELOCATE_CARD', v: PROTOCOL_VERSION, toPlayerId, instanceId, x, y, atSeat, attachTo }
     if (this.role === 'host') {
       this.deliverRelocate(msg)
     } else if (this.role === 'guest' && this.hostConn) {
@@ -1465,6 +1531,24 @@ export class PeerConnection {
     }
   }
 
+  /** Send another player a request of ours (see PlayerRequestMessage). */
+  sendRequest(msg: PlayerRequestMessage): void {
+    if (this.role === 'host') this.deliverRequest(msg)
+    else if (this.role === 'guest' && this.hostConn) this.sendTo(this.hostConn, msg)
+  }
+
+  /** Change the table's counters. A guest shows its own change at once; the host's list, which
+   *  follows, settles it for everyone. */
+  tableCounterOp(op: TableCounterOp): void {
+    if (this.role === 'host') {
+      this.changeTableCounters(op)
+    } else if (this.role === 'guest' && this.hostConn) {
+      this.tableCounters = applyTableCounterOp(this.tableCounters, op)
+      this.emit('tableCounters', this.tableCounters)
+      this.sendTo(this.hostConn, { type: 'TABLE_COUNTER_OP', v: PROTOCOL_VERSION, op })
+    }
+  }
+
   /**
    * Publish a die/coin roll to the pod. Not cached anywhere (unlike broadcastState) —
    * a late joiner simply never sees rolls that happened before they joined.
@@ -1534,6 +1618,7 @@ export class PeerConnection {
     if (firstSeat !== undefined) this.lastFirstSeat = firstSeat
     if (this.role === 'host') {
       this.lastActiveSeat = activeSeat
+      this.changeTableCounters({ kind: 'newTurn' })
       for (const guest of this.guests.values()) this.sendTo(guest.conn, msg)
     } else if (this.role === 'guest' && this.hostConn) {
       this.sendTo(this.hostConn, msg)
@@ -1735,6 +1820,7 @@ export class PeerConnection {
     this.lastTurn = null
     this.lastFirstSeat = null
     this.lastRadioStation = null
+    this.tableCounters = []
     this.seatsLocked = false
     this.virtualSeats.clear()
     this.hostConn = null

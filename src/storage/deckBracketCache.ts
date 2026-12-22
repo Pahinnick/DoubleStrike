@@ -6,6 +6,10 @@ import { deckBracketsStore } from './db'
 // has edited is still re-checked once a month.
 const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000
 
+/** Raise when parseBracketResponse reads something differently, so saved results are checked again.
+ *  2: the commander counts as a combo piece. */
+const FACTS_VERSION = 2
+
 export type DeckBracketSnapshot = {
   /** The decklist the facts were worked out from (see deckBracketSignature); any edit changes it. */
   signature: string
@@ -22,12 +26,12 @@ export async function getDeckBracketSnapshot(
   deckId: string,
   signature: string,
 ): Promise<DeckBracketSnapshot | undefined> {
-  const snapshot = await get<DeckBracketSnapshot>(key(profileId, deckId), deckBracketsStore)
-  if (!snapshot || snapshot.signature !== signature) return undefined
+  const snapshot = await get<DeckBracketSnapshot & { version?: number }>(key(profileId, deckId), deckBracketsStore)
+  if (!snapshot || snapshot.version !== FACTS_VERSION || snapshot.signature !== signature) return undefined
   if (Date.now() - new Date(snapshot.cachedAt).getTime() > STALE_AFTER_MS) return undefined
   return snapshot
 }
 
 export async function saveDeckBracketSnapshot(profileId: string, deckId: string, snapshot: DeckBracketSnapshot): Promise<void> {
-  await set(key(profileId, deckId), snapshot, deckBracketsStore)
+  await set(key(profileId, deckId), { ...snapshot, version: FACTS_VERSION }, deckBracketsStore)
 }

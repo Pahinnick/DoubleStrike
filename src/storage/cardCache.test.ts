@@ -131,9 +131,10 @@ describe('toSnapshot', () => {
 })
 
 describe('isSnapshotStale', () => {
-  it('refreshes a snapshot saved before helper cards were kept, however new', () => {
+  it('refreshes a snapshot saved before helper cards or loyalty were kept, however new', () => {
     expect(isSnapshotStale(makeSnapshot({}))).toBe(true)
-    expect(isSnapshotStale(makeSnapshot({ relatedPartsVersion: 2 }))).toBe(false)
+    expect(isSnapshotStale(makeSnapshot({ relatedPartsVersion: 2 }))).toBe(true)
+    expect(isSnapshotStale(makeSnapshot({ relatedPartsVersion: 3 }))).toBe(false)
   })
 })
 

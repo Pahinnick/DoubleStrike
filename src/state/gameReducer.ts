@@ -57,6 +57,10 @@ export type GameCard = {
    *  stay relative to this seat's origin, not the owner's, when set. Undefined means the
    *  card's own natural seat (mySeatResolved for our own cards), the common case. */
   atSeat?: Seat
+  /** The battlefield card this one is attached to (an Equipment, an Aura…). It may be another
+   *  player's card. While attached, this card's position follows that one (see
+   *  settleAttachments), and taking the other card out of play leaves this one where it was. */
+  attachedTo?: string
 }
 
 export type GameState = {
@@ -141,13 +145,23 @@ export type GameAction =
       libraryPosition?: 'top' | 'bottom'
       faceDown?: boolean
       atSeat?: Seat
+      /** Played straight onto this card, so attached to it from the start. */
+      attachTo?: string
+      /** Printed loyalty: a planeswalker entering play gets a counter pile of this many. */
+      loyalty?: number
     }
   | { type: 'SET_POSITION'; instanceId: string; x: number; y: number }
+  /** Attaches a battlefield card to another one, ours or not. x/y/atSeat are that card's. */
+  | { type: 'ATTACH_CARD'; instanceId: string; hostId: string; x: number; y: number; atSeat?: Seat }
+  /** Takes a card off whatever it's attached to; given x/y, puts it down there. */
+  | { type: 'DETACH_CARD'; instanceId: string; x?: number; y?: number }
+  /** Keeps cards of ours that are attached to OTHER players' cards beside them as those move. */
+  | { type: 'FOLLOW_HOSTS'; positions: { instanceId: string; x: number; y: number; atSeat?: Seat }[] }
   /** Clones a battlefield card's scryfallId/art as a token, also on the battlefield. */
-  | { type: 'CREATE_TOKEN'; sourceInstanceId: string; x: number; y: number }
+  | { type: 'CREATE_TOKEN'; sourceInstanceId: string; x: number; y: number; loyalty?: number }
   /** Adds a fresh token onto the battlefield from a Scryfall id (a token the deck can make,
    *  not a clone of a card already in play). Caller must ensure the snapshot is cached. */
-  | { type: 'ADD_TOKEN'; scryfallId: string; x: number; y: number }
+  | { type: 'ADD_TOKEN'; scryfallId: string; x: number; y: number; loyalty?: number }
   /** Creates a new generic counter pile of the given color, starting at 1. */
   | { type: 'ADD_COUNTER_PILE'; instanceId: string; color: CounterColor }
   | { type: 'ADJUST_COUNTER_PILE'; instanceId: string; pileId: string; delta: number }
@@ -178,7 +192,8 @@ export type GameAction =
    *  counters the target already had. Pasted piles get fresh ids: the source card keeps its own,
    *  and two cards never end up sharing a pile id. */
   | { type: 'PASTE_COUNTER_PILES'; instanceId: string; counters: CounterPile[]; ptCounters: PtCounterPile[] }
-  | { type: 'FLIP_CARD'; instanceId: string }
+  /** `loyalty`: the face being turned to is a planeswalker's, so it gets its loyalty counters. */
+  | { type: 'FLIP_CARD'; instanceId: string; loyalty?: number }
   | { type: 'SET_FACE_DOWN'; instanceId: string; faceDown: boolean }
   | { type: 'SET_TAPPED'; instanceId: string; tapped: boolean }
   | { type: 'UNTAP_ALL' }
@@ -197,7 +212,7 @@ export type GameAction =
   /** Another player repositioned one of our own cards on the shared table — reposition it
    *  locally, same as SET_POSITION but triggered remotely instead of by our own drag. `atSeat`
    *  is the quadrant it was dropped into (undefined = back to our own natural seat). */
-  | { type: 'RECEIVE_RELOCATED_CARD'; instanceId: string; x: number; y: number; atSeat?: Seat }
+  | { type: 'RECEIVE_RELOCATED_CARD'; instanceId: string; x: number; y: number; atSeat?: Seat; attachTo?: string }
   /** Brings home every card whose `atSeat` no longer means anything: all of them when `ownSeat`
    *  is null (not in a pod — there are no other quadrants), otherwise just the ones parked on
    *  what is now our own seat. Their x/y carry over as-is; they were quadrant-relative already. */
@@ -221,6 +236,9 @@ export type GameAction =
   | { type: 'CLEAR_FLOATING_MANA' }
 
 export const OPENING_HAND_SIZE = 7
+
+/** How far each attached card peeks out from behind the one it's on: enough for its name. */
+export const ATTACH_PEEK = 24
 
 /** Commander-damage source key used in solo play, where there are no opposing seats. */
 export const SOLO_CMDR_SOURCE = -1
@@ -265,8 +283,58 @@ function nonTokenCount(cards: GameCard[]): number {
   return cards.filter((c) => !c.isToken).length
 }
 
+/** Counter piles for a card that has just become a planeswalker in play, or what it already has. */
+function withLoyalty(counters: CounterPile[] | undefined, loyalty: number | undefined): CounterPile[] | undefined {
+  if (loyalty === undefined || counters?.some((p) => p.loyalty)) return counters
+  return [...(counters ?? []), { id: crypto.randomUUID(), color: 'gold', value: loyalty, loyalty: true }]
+}
+
+/** Keeps every attached card with the card it's on: at its position, on its mat, and just under it
+ *  in drawing order. A card whose host left play is let go where it is. One attached to another
+ *  player's card has no host here, so that is left to FOLLOW_HOSTS. */
+function settleAttachments(prev: GameState, next: GameState, action: GameAction): GameState {
+  const attached = next.cards.filter((c) => c.attachedTo !== undefined)
+  if (attached.length === 0 || action.type === 'RESTORE_STATE') return next
+  const inPlay = new Map(next.cards.filter((c) => c.zone === 'battlefield').map((c) => [c.instanceId, c]))
+  // A host handed to another player (REMOVE_CARD) is still on the table; anything else is gone.
+  const wasOurs = (id: string) => action.type !== 'REMOVE_CARD' && (prev.cards ?? []).some((c) => c.instanceId === id)
+  const settled = new Map<string, GameCard>()
+  const onHost = new Map<string, GameCard[]>()
+  // Later in the list is nearer the host, so number them from the end.
+  for (const card of [...attached].reverse()) {
+    let hostId = card.attachedTo!
+    // Attached to a card that is itself attached: go on that card's host instead.
+    for (const seen = new Set([card.instanceId]); !seen.has(hostId) && inPlay.get(hostId)?.attachedTo !== undefined; ) {
+      seen.add(hostId)
+      hostId = inPlay.get(hostId)!.attachedTo!
+    }
+    const host = inPlay.get(hostId)
+    if (hostId === card.instanceId || (!host && wasOurs(hostId))) {
+      settled.set(card.instanceId, { ...card, attachedTo: undefined })
+      continue
+    }
+    if (!host) {
+      if (hostId !== card.attachedTo) settled.set(card.instanceId, { ...card, attachedTo: hostId })
+      continue
+    }
+    const siblings = onHost.get(hostId) ?? []
+    const at = { x: host.x ?? 0, y: Math.max(0, (host.y ?? 0) - ATTACH_PEEK * (siblings.length + 1)), atSeat: host.atSeat }
+    const same = card.attachedTo === hostId && card.x === at.x && card.y === at.y && card.atSeat === at.atSeat
+    const placed = same ? card : { ...card, ...at, attachedTo: hostId }
+    onHost.set(hostId, [placed, ...siblings])
+    settled.set(card.instanceId, placed)
+  }
+  const cards: GameCard[] = []
+  const moved = new Set([...onHost.values()].flat().map((c) => c.instanceId))
+  for (const c of next.cards) {
+    if (moved.has(c.instanceId)) continue
+    cards.push(...(onHost.get(c.instanceId) ?? []), settled.get(c.instanceId) ?? c)
+  }
+  return cards.every((c, i) => c === next.cards[i]) ? next : { ...next, cards }
+}
+
 export function gameReducer(state: GameState, action: GameAction): GameState {
-  const next = gameReducerInner(state, action)
+  const next = settleAttachments(state, gameReducerInner(state, action), action)
   // Dev-only invariant: tokens can come and go freely, but every *non-token*
   // card is one of the deck's real copies, so their count must be conserved
   // by every action except START_GAME and the give/receive handoffs (which
@@ -370,13 +438,14 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
         tapped: action.toZone === 'battlefield' ? card.tapped : false,
         x: action.toZone === 'battlefield' ? action.x : undefined,
         y: action.toZone === 'battlefield' ? action.y : undefined,
-        counters: action.toZone === 'battlefield' ? card.counters : undefined,
+        counters: action.toZone === 'battlefield' ? (card.zone === 'battlefield' ? card.counters : withLoyalty(card.counters, action.loyalty)) : undefined,
         ptCounters: action.toZone === 'battlefield' ? card.ptCounters : undefined,
         showBackFace: action.toZone === 'battlefield' ? card.showBackFace : undefined,
         // A card leaving the battlefield is revealed, same as real Magic (a face-down
         // permanent that dies/bounces turns face up).
         faceDown: action.toZone === 'battlefield' ? (action.faceDown ?? card.faceDown) : undefined,
         atSeat: action.toZone === 'battlefield' ? action.atSeat : undefined,
+        attachedTo: action.toZone === 'battlefield' ? action.attachTo : undefined,
       }
       const rest = state.cards.filter((c) => c.instanceId !== action.instanceId)
       // "Top of library" = before every other card; everything else appends,
@@ -397,7 +466,33 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
       // moved it around THEIR quadrant instead (new coordinates, still drawn at their origin),
       // so it looked like your card refused to come back. A move that really is meant to land at
       // another seat goes through RECEIVE_RELOCATED_CARD, which takes atSeat explicitly.
-      return { ...state, cards: [...rest, { ...card, x: action.x, y: action.y, atSeat: undefined }] }
+      return { ...state, cards: [...rest, { ...card, x: action.x, y: action.y, atSeat: undefined, attachedTo: undefined }] }
+    }
+
+    case 'ATTACH_CARD': {
+      const card = state.cards.find((c) => c.instanceId === action.instanceId)
+      if (!card || card.zone !== 'battlefield' || action.hostId === action.instanceId) return state
+      // First in line behind the host: the newest attachment goes furthest back.
+      const rest = state.cards.filter((c) => c.instanceId !== action.instanceId)
+      return { ...state, cards: [{ ...card, x: action.x, y: action.y, atSeat: action.atSeat, attachedTo: action.hostId }, ...rest] }
+    }
+
+    case 'DETACH_CARD': {
+      const card = state.cards.find((c) => c.instanceId === action.instanceId)
+      if (!card || card.attachedTo === undefined) return state
+      const rest = state.cards.filter((c) => c.instanceId !== action.instanceId)
+      return { ...state, cards: [...rest, { ...card, x: action.x ?? card.x, y: action.y ?? card.y, attachedTo: undefined }] }
+    }
+
+    case 'FOLLOW_HOSTS': {
+      const byId = new Map(action.positions.map((p) => [p.instanceId, p]))
+      return {
+        ...state,
+        cards: state.cards.map((c) => {
+          const at = byId.get(c.instanceId)
+          return at && c.attachedTo !== undefined && c.zone === 'battlefield' ? { ...c, x: at.x, y: at.y, atSeat: at.atSeat } : c
+        }),
+      }
     }
 
     case 'CREATE_TOKEN': {
@@ -412,6 +507,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
         y: action.y,
         isToken: true,
         showBackFace: source.showBackFace,
+        counters: withLoyalty(undefined, action.loyalty),
       }
       return { ...state, cards: [...state.cards, token] }
     }
@@ -425,6 +521,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
         x: action.x,
         y: action.y,
         isToken: true,
+        counters: withLoyalty(undefined, action.loyalty),
       }
       return { ...state, cards: [...state.cards, token] }
     }
@@ -480,7 +577,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
             return { ...c, counters: remaining.length > 0 ? remaining : undefined }
           }
           if (c.instanceId === action.toInstanceId) {
-            const existing = (c.counters ?? []).find((p) => p.color === pile.color)
+            const existing = (c.counters ?? []).find((p) => p.color === pile.color && !p.loyalty === !pile.loyalty)
             const counters = existing
               ? (c.counters ?? []).map((p) => (p.id === existing.id ? { ...p, value: p.value + pile.value } : p))
               : [...(c.counters ?? []), pile]
@@ -572,7 +669,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
       // second, competing pile of a color the card already carries.
       let counters = [...(card.counters ?? [])]
       for (const pile of action.counters) {
-        const existing = counters.find((p) => p.color === pile.color)
+        const existing = counters.find((p) => p.color === pile.color && !p.loyalty === !pile.loyalty)
         counters = existing
           ? counters.map((p) => (p.id === existing.id ? { ...p, value: p.value + pile.value } : p))
           : [...counters, { ...pile, id: crypto.randomUUID() }]
@@ -612,7 +709,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
       if (!card || (card.zone !== 'battlefield' && card.zone !== 'hand')) return state
       return {
         ...state,
-        cards: state.cards.map((c) => (c.instanceId === action.instanceId ? { ...c, showBackFace: !c.showBackFace } : c)),
+        cards: state.cards.map((c) => (c.instanceId === action.instanceId ? { ...c, showBackFace: !c.showBackFace, counters: c.zone === 'battlefield' ? withLoyalty(c.counters, action.loyalty) : c.counters } : c)),
       }
     }
 
@@ -708,7 +805,7 @@ function gameReducerInner(state: GameState, action: GameAction): GameState {
       if (!card || card.zone !== 'battlefield') return state
       // Re-append so the relocated card renders above overlapping neighbors, same as SET_POSITION.
       const rest = state.cards.filter((c) => c.instanceId !== action.instanceId)
-      return { ...state, cards: [...rest, { ...card, x: action.x, y: action.y, atSeat: action.atSeat }] }
+      return { ...state, cards: [...rest, { ...card, x: action.x, y: action.y, atSeat: action.atSeat, attachedTo: action.attachTo }] }
     }
 
     case 'TOGGLE_REVEAL_TOP':

@@ -5,10 +5,11 @@ import { cardSnapshotsStore } from './db'
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 
-/** Bumped whenever toSnapshot starts keeping something new from `all_parts`, so snapshots saved
+/** Bumped whenever toSnapshot starts keeping something new Playtest needs, so snapshots saved
  *  before then are re-fetched straight away instead of whenever their week runs out.
+ *  3: planeswalkers' printed loyalty.
  *  2: dungeons, emblems, the Ring, the Monarch, the Initiative and Day/Night (isGameHelperPart). */
-export const RELATED_PARTS_VERSION = 2
+export const RELATED_PARTS_VERSION = 3
 
 /**
  * Scryfall lists the game's helper cards as plain "combo pieces" in `all_parts`, the same as a
@@ -56,6 +57,8 @@ export type CardSnapshot = {
    *  fields existed until they're refreshed. */
   power?: string
   toughness?: string
+  /** A planeswalker's printed starting loyalty. Front face's for a double-faced card. */
+  loyalty?: string
   /** Scryfall's rarity word. Absent on snapshots cached before this field existed. */
   rarity?: string
   legalities: Record<string, LegalityStatus>
@@ -93,6 +96,7 @@ export function toSnapshot(card: ScryfallCard): CardSnapshot {
     artist: card.artist ?? card.card_faces?.[0]?.artist,
     power: card.power ?? card.card_faces?.[0]?.power,
     toughness: card.toughness ?? card.card_faces?.[0]?.toughness,
+    loyalty: card.loyalty ?? card.card_faces?.[0]?.loyalty,
     rarity: card.rarity,
     legalities: card.legalities,
     prices: card.prices,
@@ -117,6 +121,13 @@ export function isFlippableSnapshot(snapshot: CardSnapshot): boolean {
 export function isSnapshotStale(snapshot: CardSnapshot): boolean {
   if ((snapshot.relatedPartsVersion ?? 1) < RELATED_PARTS_VERSION) return true
   return Date.now() - new Date(snapshot.cachedAt).getTime() > STALE_AFTER_MS
+}
+
+/** What a card is worth in loyalty counters when that face enters play: its printed number, or
+ *  undefined for anything that isn't a planeswalker (or whose loyalty is X). */
+export function printedLoyalty(snapshot: CardSnapshot | undefined, back = false): number | undefined {
+  const loyalty = back ? snapshot?.card_faces?.[1]?.loyalty : (snapshot?.card_faces?.[0]?.loyalty ?? snapshot?.loyalty)
+  return loyalty !== undefined && /^\d+$/.test(loyalty) ? Number(loyalty) : undefined
 }
 
 export async function getSnapshot(id: string): Promise<CardSnapshot | undefined> {

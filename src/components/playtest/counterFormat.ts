@@ -54,7 +54,8 @@ export function formatSigned(n: number): string {
  *  (with a ×N suffix once the count strays from the default 1) instead of a signed running total,
  *  since "FLY" reads better than "+1" for a boolean-ish ability marker. Freeform color piles keep
  *  the old signed-number look. */
-export function counterPileLabel(pile: { color: CounterColor; value: number }): string {
+export function counterPileLabel(pile: { color: CounterColor; value: number; loyalty?: boolean }): string {
+  if (pile.loyalty) return `${pile.value}`
   const keyword = KEYWORD_COUNTERS.find((k) => k.id === pile.color)
   if (!keyword) return formatSigned(pile.value)
   return pile.value === 1 ? keyword.abbrev : `${keyword.abbrev}×${pile.value}`
@@ -62,7 +63,8 @@ export function counterPileLabel(pile: { color: CounterColor; value: number }): 
 
 /** Full name for a counter pile's tooltip — falls back to a generic "<Color> counter" for the
  *  freeform color piles, which have no inherent meaning beyond their tag color. */
-export function counterPileName(color: CounterColor): string {
+export function counterPileName(color: CounterColor, loyalty = false): string {
+  if (loyalty) return 'Loyalty'
   return KEYWORD_COUNTERS.find((k) => k.id === color)?.label ?? `${COUNTER_COLORS.find((c) => c.id === color)?.label ?? 'Counter'} counter`
 }
 

@@ -22,6 +22,8 @@ type Props = {
   /** The battlefield card these piles live on — only needed to tag an outgoing drag with where
    *  it came from (see `sourceInstanceId` doc below); a static stack has nothing to drag. */
   sourceInstanceId?: string
+  /** That card's owner, when it's another player's. */
+  sourcePlayerId?: string
   /** Present only for your own battlefield cards — omitting it renders a static, non-interactive stack. */
   onAdjust?: (pileId: string, delta: number) => void
   onRemove?: (pileId: string) => void
@@ -55,7 +57,7 @@ const SCALE_BOOST = 1.2
  *  hovering a chip reveals a small × to delete the whole pile at once. Interactive chips are also
  *  draggable onto another of your own battlefield cards to move the whole pile there — see
  *  PlaytestView's per-card onDrop and gameReducer's MOVE_COUNTER_PILE. */
-function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, scale }: Props) {
+function CounterPileStack({ items, side, sourceInstanceId, sourcePlayerId, onAdjust, onRemove, scale }: Props) {
   const { middleClick, prompt } = useNumberEntry()
   if (items.length === 0) return null
   const interactive = !!onAdjust
@@ -95,7 +97,7 @@ function CounterPileStack({ items, side, sourceInstanceId, onAdjust, onRemove, s
             interactive && sourceInstanceId
               ? (event: DragEvent) => {
                   stop(event)
-                  setCounterDragData(event, { fromInstanceId: sourceInstanceId, pileId: item.id, kind: 'generic' })
+                  setCounterDragData(event, { fromInstanceId: sourceInstanceId, fromPlayerId: sourcePlayerId, pileId: item.id, kind: 'generic' })
                 }
               : undefined
           }

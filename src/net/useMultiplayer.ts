@@ -14,7 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { notifyWarning } from '../notifications'
 import { useKeepActiveWhile } from './keepActive'
 import { PeerConnection, type ConnectionStatus, type LocalPlayer, type PeerConnectionOptions, type RelocatedCard } from './peerConnection'
-import type { GivenCard, PublicBoard, RollResult, Seat } from './protocol'
+import type { GivenCard, PlayerRequestMessage, PublicBoard, RollResult, Seat } from './protocol'
+import type { TableCounter, TableCounterOp } from './tableCounters'
 
 export type MultiplayerRole = 'host' | 'guest'
 
@@ -61,7 +62,7 @@ export type MultiplayerSession = {
    *  or mid-reconnect) — the caller must then keep the card. */
   giveCard: (toPlayerId: string, card: GivenCard) => boolean
   /** Reposition a card on another player's board, without taking control of it. No-op when not connected. */
-  relocateCard: (toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat) => void
+  relocateCard: (toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat, attachTo?: string) => void
   /** Ask a card's owner to tap/untap it (a taken card sitting on our board). No-op when not connected. */
   tapRemoteCard: (toPlayerId: string, instanceId: string, tapped: boolean) => void
   /** Ask a card's owner to flip it face up/down (a taken card sitting on our board). No-op when not connected. */
@@ -95,6 +96,12 @@ export type MultiplayerSession = {
   radioStation: string | null
   /** Change the shared table radio's station (null to turn it off). No-op when not connected. */
   broadcastRadio: (station: string | null) => void
+  /** Ask something of another player (see PlayerRequestMessage). No-op when not connected. */
+  sendRequest: (msg: PlayerRequestMessage) => void
+  /** The counters on the shared table (see tableCounters.ts). Empty until connected. */
+  tableCounters: TableCounter[]
+  /** Change them for everyone. No-op when not connected. */
+  tableCounterOp: (op: TableCounterOp) => void
 }
 
 export function useMultiplayer(
@@ -111,6 +118,7 @@ export function useMultiplayer(
   onCardReturnRequested?: (req: { instanceId: string; toZone: 'hand' | 'library' | 'exile' | 'command'; libraryPosition?: 'top' | 'bottom' }) => void,
   onRollDismissed?: (id: string) => void,
   onCardReclaimRequested?: (req: { instanceId: string; fromPlayerId: string }) => void,
+  onRequest?: (msg: PlayerRequestMessage) => void,
 ): MultiplayerSession {
   const connRef = useRef<PeerConnection | null>(null)
 
@@ -142,6 +150,8 @@ export function useMultiplayer(
   onRollDismissedRef.current = onRollDismissed
   const onCardReclaimRequestedRef = useRef(onCardReclaimRequested)
   onCardReclaimRequestedRef.current = onCardReclaimRequested
+  const onRequestRef = useRef(onRequest)
+  onRequestRef.current = onRequest
 
   const [role, setRole] = useState<MultiplayerRole | null>(null)
   const [status, setStatus] = useState<ConnectionStatus>('idle')
@@ -156,6 +166,7 @@ export function useMultiplayer(
   const [podTurn, setPodTurn] = useState<number | null>(null)
   const [podFirstSeat, setPodFirstSeat] = useState<Seat | null>(null)
   const [radioStation, setRadioStation] = useState<string | null>(null)
+  const [tableCounters, setTableCounters] = useState<TableCounter[]>([])
 
   const reset = useCallback(() => {
     setRole(null)
@@ -169,6 +180,7 @@ export function useMultiplayer(
     setPodTurn(null)
     setPodFirstSeat(null)
     setRadioStation(null)
+    setTableCounters([])
   }, [])
 
   /** Builds a connection wired to our state setters, or returns the existing one. */
@@ -225,6 +237,8 @@ export function useMultiplayer(
     // while this client was reconnecting doesn't linger as a ghost board.
     conn.on('welcomed', () => setBoards(new Map()))
     conn.on('radio', (station) => setRadioStation(station))
+    conn.on('request', (msg) => onRequestRef.current?.(msg))
+    conn.on('tableCounters', (counters) => setTableCounters(counters))
     // Reuses the app's existing banner system rather than a second one (see src/notifications.ts).
     // Fired at most once per connection, so this can't stack up.
     conn.on('versionMismatch', () =>
@@ -288,8 +302,8 @@ export function useMultiplayer(
     return connRef.current?.giveCard(toPlayerId, card) ?? false
   }, [])
 
-  const relocateCard = useCallback((toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat) => {
-    connRef.current?.relocateCard(toPlayerId, instanceId, x, y, atSeat)
+  const relocateCard = useCallback((toPlayerId: string, instanceId: string, x: number, y: number, atSeat?: Seat, attachTo?: string) => {
+    connRef.current?.relocateCard(toPlayerId, instanceId, x, y, atSeat, attachTo)
   }, [])
 
   const tapRemoteCard = useCallback((toPlayerId: string, instanceId: string, tapped: boolean) => {
@@ -340,6 +354,14 @@ export function useMultiplayer(
     connRef.current?.broadcastRadio(station)
   }, [])
 
+  const sendRequest = useCallback((msg: PlayerRequestMessage) => {
+    connRef.current?.sendRequest(msg)
+  }, [])
+
+  const tableCounterOp = useCallback((op: TableCounterOp) => {
+    connRef.current?.tableCounterOp(op)
+  }, [])
+
   // Tear the connection down if the component using this hook unmounts (e.g.
   // leaving the playtest view) so we don't leak an open peer.
   useEffect(() => {
@@ -385,5 +407,8 @@ export function useMultiplayer(
     broadcastTurnPass,
     radioStation,
     broadcastRadio,
+    sendRequest,
+    tableCounters,
+    tableCounterOp,
   }
 }

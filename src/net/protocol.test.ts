@@ -5,6 +5,7 @@ import {
   MAX_FRAME_CHARS,
   MAX_ID_CHARS,
   MAX_PLAYERS,
+  SEAT_JOIN_ORDER,
   MAX_TEXT_CHARS,
   MAX_ZONE_CARDS,
   PROTOCOL_VERSION,
@@ -547,9 +548,16 @@ describe('nextFreeSeat', () => {
     expect(nextFreeSeat([0, 1])).toBe(2) // fills the preferred gap, not just the next-highest
   })
 
+  it('only goes past the regular four seats for a fifth and sixth player', () => {
+    expect(SEAT_JOIN_ORDER.slice(0, 4).every((seat) => seat < 4)).toBe(true)
+    expect(nextFreeSeat([0, 1, 2, 3])).toBe(4)
+    expect(nextFreeSeat([0, 1, 2, 3, 4])).toBe(5)
+    expect(nextFreeSeat([0, 1, 2, 4])).toBe(3)
+  })
+
   it('returns null when the pod is full', () => {
-    expect(nextFreeSeat([0, 1, 2, 3])).toBeNull()
-    expect([0, 1, 2, 3]).toHaveLength(MAX_PLAYERS)
+    expect(nextFreeSeat([0, 1, 2, 3, 4, 5])).toBeNull()
+    expect(SEAT_JOIN_ORDER).toHaveLength(MAX_PLAYERS)
   })
 
   it('fills a 6-seat draft room table by table, in seat order', () => {
@@ -657,5 +665,36 @@ describe('size limits on what a peer can send', () => {
   it('rejects a roll of a million dice', () => {
     const roll = { kind: 'die', sides: 6, value: 1, values: Array.from({ length: 1_000_000 }, () => 1) }
     expect(deserialize(JSON.stringify({ type: 'ROLL', v: PROTOCOL_VERSION, playerId: 'p', name: 'n', roll }))).toBeNull()
+  })
+})
+
+describe('requests between players and table counters', () => {
+  const to = { v: PROTOCOL_VERSION, toPlayerId: 'p2' }
+  const both = { ...to, fromPlayerId: 'p1' }
+  const counter = { id: 't1', label: 'Storm', color: 'blue' as const, value: 3, x: 10, y: 20, eachTurn: true }
+  const good: NetMessage[] = [
+    { type: 'CARD_COUNTERS', ...to, instanceId: 'i1', op: { kind: 'add', color: 'red' } },
+    { type: 'CARD_COUNTERS', ...to, instanceId: 'i1', op: { kind: 'adjustPt', pileId: 'a', power: 1, toughness: -1 } },
+    { type: 'CARD_COUNTERS', ...to, instanceId: 'i1', op: { kind: 'paste', counters: [{ id: 'a', color: 'gold', value: 4, loyalty: true }], ptCounters: [] } },
+    { type: 'LIBRARY_LOOK', ...both, open: false, shuffle: true },
+    { type: 'LIBRARY_CARDS', ...both, cards: [{ instanceId: 'i1', scryfallId: 's1' }] },
+    { type: 'LIBRARY_MOVE', ...both, instanceId: 'i1', toZone: 'battlefield', take: { x: 1, y: 2 } },
+    { type: 'TABLE_COUNTER_OP', v: PROTOCOL_VERSION, op: { kind: 'add', counter } },
+    { type: 'TABLE_COUNTER_OP', v: PROTOCOL_VERSION, op: { kind: 'edit', id: 't1', value: 0 } },
+    { type: 'TABLE_COUNTERS', v: PROTOCOL_VERSION, counters: [counter] },
+  ]
+  it.each(good.map((m) => [m.type, m] as const))('%s round-trips', (_type, msg) => {
+    expect(parseMessage(serialize(msg))).toEqual({ ok: true, msg })
+  })
+
+  const bad: [string, object][] = [
+    ['an unknown counter change', { type: 'CARD_COUNTERS', ...to, instanceId: 'i1', op: { kind: 'explode' } }],
+    ['an unknown color', { type: 'CARD_COUNTERS', ...to, instanceId: 'i1', op: { kind: 'add', color: 'plaid' } }],
+    ['a move to an unknown zone', { type: 'LIBRARY_MOVE', ...both, instanceId: 'i1', toZone: 'command' }],
+    ['a counter without a place', { type: 'TABLE_COUNTERS', v: PROTOCOL_VERSION, counters: [{ ...counter, x: undefined }] }],
+    ['too many counters', { type: 'TABLE_COUNTERS', v: PROTOCOL_VERSION, counters: Array.from({ length: 41 }, () => counter) }],
+  ]
+  it.each(bad)('rejects %s', (_what, msg) => {
+    expect(parseMessage(JSON.stringify(msg)).ok).toBe(false)
   })
 })

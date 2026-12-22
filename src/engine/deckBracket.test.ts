@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { describeBracket, estimateBracket, parseBracketResponse, withGameChangers, type BracketFacts } from './deckBracket'
 import { GAME_CHANGER_COUNT, findGameChangers } from './gameChangers'
 
-const none: BracketFacts = { gameChangers: [], fastManaGameChangers: [], massLandDenial: [], extraTurns: [], twoCardCombos: [], extraTurnCombos: [] }
+const none: BracketFacts = { gameChangers: [], fastManaGameChangers: [], massLandDenial: [], extraTurns: [], twoCardCombos: [], threeCardCombos: [], extraTurnCombos: [] }
 
 function card(name: string, flags: { gameChanger?: boolean; massLandDenial?: boolean; extraTurn?: boolean } = {}) {
   return { card: { name }, quantity: 1, gameChanger: false, massLandDenial: false, extraTurn: false, ...flags }
@@ -38,6 +38,33 @@ describe('parseBracketResponse', () => {
     expect(facts.massLandDenial).toEqual(['Armageddon'])
     expect(facts.extraTurns).toEqual(['Time Warp'])
     expect(facts.twoCardCombos).toEqual([['Demonic Consultation', "Thassa's Oracle"]])
+  })
+
+  it('counts the commander and open requirements as combo pieces', () => {
+    // Spellbook flags all of these as two-card because it leaves the commander out.
+    const combo = (cards: string[], requires: string[] = []) => ({
+      combo: {
+        uses: cards.map((name) => ({ card: { name }, quantity: 1 })),
+        requires: requires.map((name) => ({ template: { name }, quantity: 1 })),
+      },
+      definitelyTwoCard: true,
+      relevant: true,
+      extraTurn: false,
+    })
+    const facts = parseBracketResponse({
+      cards: [],
+      combos: [
+        combo(['Krenko, Mob Boss', "Pemmin's Aura", 'Phyrexian Altar']),
+        combo(['Kinnan, Bonder Prodigy', 'Freed from the Real'], ['Mana Dork']),
+        combo(['Kinnan, Bonder Prodigy', 'Basalt Monolith']),
+      ],
+    })
+    expect(facts.twoCardCombos).toEqual([['Basalt Monolith', 'Kinnan, Bonder Prodigy']])
+    expect(facts.threeCardCombos).toEqual([
+      ['Krenko, Mob Boss', "Pemmin's Aura", 'Phyrexian Altar'],
+      ['Freed from the Real', 'Kinnan, Bonder Prodigy', 'any Mana Dork'],
+    ])
+    expect(estimateBracket({ ...none, threeCardCombos: facts.threeCardCombos }).bracket).toBe(2)
   })
 
   it('rejects a response that is not an object', () => {

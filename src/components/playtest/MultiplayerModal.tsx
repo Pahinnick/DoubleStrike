@@ -7,8 +7,7 @@
  */
 import { useState } from 'react'
 import type { ConnectionStatus } from '../../net/peerConnection'
-import { MAX_PLAYERS, isValidRoomCode, type PublicBoard, type Seat } from '../../net/protocol'
-import { ALL_SEATS, DUEL_SEATS } from './podLayout'
+import { MAX_PLAYERS, REGULAR_TABLE_PLAYERS, isValidRoomCode, type PublicBoard, type Seat } from '../../net/protocol'
 import type { MultiplayerRole } from '../../net/useMultiplayer'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
 
@@ -20,6 +19,8 @@ type Props = {
   mySeat: Seat | null
   myName: string
   boards: PublicBoard[]
+  /** The table's seats: four, six in a bigger pod, or a draft match's two (see podTable). */
+  seats: readonly Seat[]
   onHost: () => void
   onJoin: (code: string) => void
   onLeave: () => void
@@ -75,6 +76,7 @@ function MultiplayerModal({
   mySeat,
   myName,
   boards,
+  seats,
   onHost,
   onJoin,
   onLeave,
@@ -103,8 +105,7 @@ function MultiplayerModal({
     )
   }
 
-  // A draft match is a 1v1 table (see podLayout's DUEL_SEATS): list just its two seats.
-  const roster = buildRoster(mySeat, myName, boards, draftMatch ? DUEL_SEATS : ALL_SEATS)
+  const roster = buildRoster(mySeat, myName, boards, [...seats].sort())
   const seatedCount = roster.filter((r) => !r.open).length
 
   // `closed`/`error` pop this modal open on its own (see PlaytestView's wasConnectedRef
@@ -211,7 +212,7 @@ function MultiplayerModal({
         {status === 'idle' && (!draftMatch || draftMatch.players.length === 0) && (
           <div className="mp-modal__section">
             <p className="mp-modal__intro">
-              Play your decks against friends live, as a Commander pod. Host a game to get a code to share, or join with a
+              Play your decks against friends live, as a Commander pod of up to {MAX_PLAYERS}. Host a game to get a code to share, or join with a
               friend's code.
             </p>
             <button type="button" className="mp-modal__primary" onClick={onHost}>
@@ -266,7 +267,7 @@ function MultiplayerModal({
             {!draftOpponentName && (
               <p className="mp-modal__intro">
                 {role === 'host'
-                  ? `Share this code with up to ${MAX_PLAYERS - 1} friends. ${seatedCount} of ${MAX_PLAYERS} seated.`
+                  ? `Share this code with up to ${MAX_PLAYERS - 1} friends. ${seatedCount} of ${MAX_PLAYERS} seated.${roster.length <= REGULAR_TABLE_PLAYERS ? ' The table grows when a fifth player joins.' : ''}`
                   : `Connected to the pod. ${seatedCount} of ${MAX_PLAYERS} seated.`}
               </p>
             )}

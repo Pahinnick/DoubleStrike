@@ -18,8 +18,10 @@ accounts, no server, no telemetry.
 
 **Playtesting**
 
-- Solo goldfishing, or up to 4 players over WebRTC (peer-to-peer, no game server)
+- Solo goldfishing, or up to 6 players over WebRTC (peer-to-peer, no game server)
 - Pan/zoom battlefield with zones, counters, tokens, and face-down cards
+- Cards that line up as you place them, Equipment and Auras that attach to what
+  you drop them on, and storm-count style counters on the table itself
 - Scry, surveil, cascade, tutoring, and a single-level undo
 - Life, commander damage, poison, dice rolls, pings, and emoji reactions
 - Themes, battlefield skins, and a shared table radio
