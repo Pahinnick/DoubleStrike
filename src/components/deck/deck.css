@@ -91,6 +91,13 @@
   background-color: var(--bg-panel-raised);
 }
 
+.deck-card-row__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
 .deck-card-row__name {
   font-size: 0.85rem;
   overflow: hidden;
@@ -313,6 +320,19 @@
   color: #fff;
   background-color: #e5303d;
   box-shadow: 0 0 8px rgba(255, 51, 65, 0.5);
+}
+
+/* How many Game Changers a category holds, in the same blue as the tag on the cards. */
+.deck-card-group__game-changers {
+  flex-shrink: 0;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  color: #67e8f9;
+  background-color: rgba(34, 211, 238, 0.16);
 }
 
 .deck-card-grid {
@@ -676,6 +696,11 @@
 
 .deck-card-grid-item.is-chip .deck-card-grid-item__commander-badge {
   right: 22px;
+}
+
+/* Chips stack the cost and average turn down the left edge, so the Game Changer tab hangs below them. */
+.deck-card-grid-item.is-chip .game-changer-tag.is-side {
+  top: 33%;
 }
 
 /* Average castable turn on a full card image, under its printed mana cost (top-right). */

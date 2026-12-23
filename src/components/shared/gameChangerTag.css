@@ -1,0 +1,25 @@
+/* Bright blue because gold (commander), red (deck error), green (price) and the accent purple
+   already mean something on a deck card. */
+.game-changer-tag {
+  flex-shrink: 0;
+  padding: 0.15rem 0.35rem;
+  border-radius: 5px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: #04222a;
+  background-color: #22d3ee;
+}
+
+/* Hangs off the card's left edge, below the name and mark dot and clear of the rules text. */
+.game-changer-tag.is-side {
+  position: absolute;
+  top: 19%;
+  left: 0;
+  z-index: 1;
+  padding: 0.25rem 0.45rem 0.25rem 0.35rem;
+  border-radius: 0 6px 6px 0;
+  font-size: 0.7rem;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+}

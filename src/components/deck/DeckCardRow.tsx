@@ -1,8 +1,10 @@
 import type { MouseEvent } from 'react'
 import CardMarkChip from '../shared/CardMarkChip'
+import GameChangerTag from '../shared/GameChangerTag'
 import { useHoverPreview } from '../../hooks/useHoverPreview'
 import { useSimilarCardsTrigger } from '../../hooks/useSimilarCardsTrigger'
 import { getSnapshotImage, type CardSnapshot } from '../../storage/cardCache'
+import type { GameChangerCategory } from '../../engine/gameChangers'
 import type { Board, DeckCard } from '../../state/types'
 import { setDragCardData } from '../../utils/dragCard'
 import { formatUsd, getCardUsdPrice } from '../../utils/price'
@@ -16,6 +18,8 @@ type Props = {
   /** Legality problems specific to this card (singleton violation, outside commander's color
    *  identity, banned, etc.) — empty when the card has none. Drawn from engine/legality.ts. */
   issueReasons: string[]
+  /** Why the card is on the official Game Changers list; undefined = it isn't, or not a commander deck. */
+  gameChanger?: GameChangerCategory
   categories: string[]
   canDesignateCommander: boolean
   otherBoard: Board
@@ -32,6 +36,7 @@ function DeckCardRow({
   snapshot,
   salt,
   issueReasons,
+  gameChanger,
   categories,
   canDesignateCommander,
   otherBoard,
@@ -72,7 +77,10 @@ function DeckCardRow({
         {image ? <img src={image.small} alt={name} /> : <div className="deck-card-row__placeholder" />}
         <CardMarkChip mark={deckCard.mark} onSetMark={onSetMark} label={name} />
       </div>
-      <span className="deck-card-row__name">{name}</span>
+      <span className="deck-card-row__title">
+        <span className="deck-card-row__name">{name}</span>
+        {gameChanger && <GameChangerTag category={gameChanger} />}
+      </span>
       <span className="deck-card-row__price-salt">
         {price !== undefined && <span className="deck-card-row__price">{formatUsd(price)}</span>}
         {typeof salt === 'number' && (

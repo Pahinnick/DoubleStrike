@@ -1,12 +1,14 @@
 import { useState, type MouseEvent } from 'react'
 import CardContextMenu, { type ContextMenuAction } from '../shared/CardContextMenu'
 import CardMarkChip from '../shared/CardMarkChip'
+import GameChangerTag from '../shared/GameChangerTag'
 import ArtChip from '../shared/ArtChip'
 import FoilShine from '../shared/FoilShine'
 import TurnPill from '../shared/TurnPill'
 import { useHoverPreview } from '../../hooks/useHoverPreview'
 import { useSimilarCardsTrigger } from '../../hooks/useSimilarCardsTrigger'
 import { getSnapshotImage, type CardSnapshot } from '../../storage/cardCache'
+import type { GameChangerCategory } from '../../engine/gameChangers'
 import type { Board, DeckCard } from '../../state/types'
 import { chipInfo } from '../../utils/cardChip'
 import { getCardImageUrl, type CardSizeKey } from '../../utils/cardSize'
@@ -29,6 +31,8 @@ type Props = {
   /** Legality problems specific to this card (singleton violation, outside commander's color
    *  identity, banned, etc.) — empty when the card has none. Drawn from engine/legality.ts. */
   issueReasons: string[]
+  /** Why the card is on the official Game Changers list; undefined = it isn't, or not a commander deck. */
+  gameChanger?: GameChangerCategory
   cardSize: CardSizeKey
   /** Draw the card as an art chip (Settings → deck grid style) instead of the full card image. */
   chip?: boolean
@@ -49,6 +53,7 @@ function DeckCardGridItem({
   snapshot,
   salt,
   issueReasons,
+  gameChanger,
   cardSize,
   chip,
   avgTurn,
@@ -137,6 +142,7 @@ function DeckCardGridItem({
           ★
         </span>
       )}
+      {gameChanger && <GameChangerTag category={gameChanger} side />}
       <CardMarkChip mark={deckCard.mark} onSetMark={onSetMark} label={name} />
       {/* One frosted bar along the bottom: at rest it reads out copies / price / salt; on hover or
           keyboard focus the stats slide away and the quantity stepper + menu slide in, in the same

@@ -4,6 +4,7 @@ import CardSizeToggle from '../shared/CardSizeToggle'
 import { useCategoryRecommendationsContext } from '../shared/CategoryRecommendationsContext'
 import { useCommanderRecommendationsContext } from '../shared/CommanderRecommendationsContext'
 import { COMMANDERS_LABEL, groupByCategory, groupByType, TOKEN_CARDS_LABEL, type DeckCardEntry } from '../../engine/deckGrouping'
+import { lookupGameChanger } from '../../engine/gameChangers'
 import { computeDeckLegality } from '../../engine/legality'
 import { isLandCard } from '../../engine/cardTypes'
 import { useCardSnapshots } from '../../hooks/useCardSnapshots'
@@ -139,6 +140,11 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
     clearJumpTarget()
   }, [jumpTarget, deck.cards, activeBoard, groups, collapsedGroups, clearJumpTarget])
 
+  // Game Changers only matter for Commander brackets, so other formats don't mark them.
+  function gameChangerOf({ snapshot }: DeckCardEntry) {
+    return deck.format === 'commander' && snapshot ? lookupGameChanger(snapshot.name)?.category : undefined
+  }
+
   function renderEntries(groupEntries: DeckCardEntry[]) {
     if (layout === 'grid') {
       return (
@@ -150,6 +156,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
               snapshot={snapshot}
               salt={snapshot ? saltScores.get(snapshot.name) : undefined}
               issueReasons={cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`) ?? []}
+              gameChanger={gameChangerOf({ deckCard, snapshot })}
               cardSize={cardSize}
               chip={deckCardStyle === 'chip'}
               avgTurn={snapshot && !isLandCard(snapshot) ? castability.get(castabilityKey(snapshot))?.expectedTurn : undefined}
@@ -185,6 +192,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
             snapshot={snapshot}
             salt={snapshot ? saltScores.get(snapshot.name) : undefined}
             issueReasons={cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`) ?? []}
+            gameChanger={gameChangerOf({ deckCard, snapshot })}
             categories={deck.categories}
             canDesignateCommander={canDesignateCommander}
             otherBoard={otherBoard}
@@ -281,6 +289,7 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
         const issueCount = group.entries.filter(
           ({ deckCard }) => (cardIssues.get(`${deckCard.scryfallId}::${deckCard.board}`)?.length ?? 0) > 0,
         ).length
+        const gameChangerCount = group.entries.filter(gameChangerOf).length
         return (
           <DeckCardGroupDropZone
             key={group.label || 'all'}
@@ -339,6 +348,14 @@ function DeckPanel({ cardSize, onCardSizeChange }: Props) {
                         title={`${issueCount} ${issueCount === 1 ? 'card has' : 'cards have'} a deck error`}
                       >
                         ⚠ {issueCount}
+                      </span>
+                    )}
+                    {gameChangerCount > 0 && (
+                      <span
+                        className="deck-card-group__game-changers"
+                        title={`${gameChangerCount} ${gameChangerCount === 1 ? 'Game Changer' : 'Game Changers'} in this group`}
+                      >
+                        {gameChangerCount} GC
                       </span>
                     )}
                     <span className="deck-card-group__count">{group.entries.length}</span>

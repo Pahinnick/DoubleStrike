@@ -8,6 +8,14 @@ export const GAME_CHANGERS_AS_OF = 'December 14, 2026'
 
 export type GameChangerCategory = 'disruption' | 'tutor' | 'resourceAdvantage' | 'fastMana' | 'comboPiece'
 
+export const GAME_CHANGER_CATEGORY_LABELS: Record<GameChangerCategory, string> = {
+  disruption: 'Disruption',
+  tutor: 'Tutor',
+  resourceAdvantage: 'Resource advantage',
+  fastMana: 'Fast mana',
+  comboPiece: 'Combo piece',
+}
+
 const CATEGORIES: Record<GameChangerCategory, string[]> = {
   disruption: [
     'Aura Shards',
