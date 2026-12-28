@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeBracket, estimateBracket, parseBracketResponse, withGameChangers, type BracketFacts } from './deckBracket'
+import { describeBracket, estimateBracket, parseBracketResponse, withGameChangers, withReviewedCards, type BracketFacts } from './deckBracket'
 import { GAME_CHANGER_COUNT, findGameChangers } from './gameChangers'
 
 const none: BracketFacts = { gameChangers: [], fastManaGameChangers: [], massLandDenial: [], extraTurns: [], twoCardCombos: [], threeCardCombos: [], extraTurnCombos: [] }
@@ -67,6 +67,26 @@ describe('parseBracketResponse', () => {
     expect(estimateBracket({ ...none, threeCardCombos: facts.threeCardCombos }).bracket).toBe(2)
   })
 
+  it('counts two-card combos that need setup', () => {
+    const combo = (cards: string[], flags: object) => ({
+      combo: { uses: cards.map((name) => ({ card: { name }, quantity: 1 })), requires: [] },
+      definitelyTwoCard: false,
+      relevant: true,
+      extraTurn: false,
+      ...flags,
+    })
+    const facts = parseBracketResponse({
+      cards: [],
+      combos: [
+        combo(['Sanctum Weaver', 'Freed from the Real'], { arguablyTwoCard: true }),
+        combo(['Commander', 'Piece A', 'Piece B'], { arguablyTwoCard: true }),
+        combo(['Not', 'Flagged'], { arguablyTwoCard: false }),
+      ],
+    })
+    expect(facts.twoCardCombos).toEqual([['Freed from the Real', 'Sanctum Weaver']])
+    expect(estimateBracket(facts).bracket).toBe(4)
+  })
+
   it('rejects a response that is not an object', () => {
     expect(() => parseBracketResponse('nope')).toThrow()
   })
@@ -90,6 +110,33 @@ describe('Game Changers list (December 14, 2026)', () => {
   it("replaces Spellbook's Game Changer flags with the official list", () => {
     const facts = withGameChangers({ ...none, gameChangers: ['Consecrated Sphinx'] }, ['Consecrated Sphinx', 'Entomb'])
     expect(facts.gameChangers).toEqual(['Entomb'])
+  })
+})
+
+describe('withReviewedCards', () => {
+  it('drops tagged cards that are not really mass land denial', () => {
+    const tagged = ['Gilt-Leaf Archdruid', 'Liliana of the Veil', 'Razing Snidd']
+    const facts = withReviewedCards({ ...none, massLandDenial: tagged }, tagged)
+    expect(facts.massLandDenial).toEqual([])
+    expect(estimateBracket(facts).bracket).toBe(2)
+  })
+
+  it('keeps the real ones, flagged or not, once each', () => {
+    const facts = withReviewedCards({ ...none, massLandDenial: ['Boom // Bust', 'Armageddon'] }, ['Boom // Bust', 'Armageddon', 'Winter Orb', 'Forest'])
+    expect(facts.massLandDenial).toContain('Winter Orb')
+    expect(facts.massLandDenial.filter((n) => n === 'Armageddon')).toHaveLength(1)
+    expect(facts.massLandDenial).not.toContain('Forest')
+    expect(estimateBracket(facts).bracket).toBe(5)
+  })
+
+  it('counts a newly tagged card nobody has reviewed yet', () => {
+    expect(withReviewedCards({ ...none, massLandDenial: ['Brand New Armageddon'] }, []).massLandDenial).toEqual(['Brand New Armageddon'])
+  })
+
+  it('ignores turns that go to an opponent or repay a skipped one', () => {
+    const facts = withReviewedCards({ ...none, extraTurns: ['Emrakul, the Promised End', 'Perch Protection', 'Time Warp'] }, [])
+    expect(facts.extraTurns).toEqual(['Time Warp'])
+    expect(estimateBracket(facts).bracket).toBe(2)
   })
 })
 

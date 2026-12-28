@@ -7,8 +7,8 @@ import { deckBracketsStore } from './db'
 const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000
 
 /** Raise when parseBracketResponse reads something differently, so saved results are checked again.
- *  2: the commander counts as a combo piece. */
-const FACTS_VERSION = 2
+ *  2: the commander counts as a combo piece. 3: two-card combos that need setup count. */
+const FACTS_VERSION = 3
 
 export type DeckBracketSnapshot = {
   /** The decklist the facts were worked out from (see deckBracketSignature); any edit changes it. */

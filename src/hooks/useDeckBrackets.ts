@@ -6,6 +6,7 @@ import {
   parseBracketResponse,
   type BracketEstimate,
   withGameChangers,
+  withReviewedCards,
   type BracketFacts,
 } from '../engine/deckBracket'
 import { getSnapshots, type CardSnapshot } from '../storage/cardCache'
@@ -47,9 +48,10 @@ function namesIn(request: BracketRequest): string[] {
   return [...request.commanders, ...request.main.map((c) => c.name)]
 }
 
-/** The ready state for some facts: Game Changers from the official list, then the estimate. */
+/** The ready state for some facts: the card lists applied, then the estimate. */
 function readyState(request: BracketRequest, spellbookFacts: BracketFacts): DeckBracketState {
-  const facts = withGameChangers(spellbookFacts, namesIn(request))
+  const names = namesIn(request)
+  const facts = withReviewedCards(withGameChangers(spellbookFacts, names), names)
   const estimate = estimateBracket(facts)
   return { status: 'ready', estimate, facts, description: describeBracket(estimate, facts) }
 }

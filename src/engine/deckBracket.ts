@@ -1,6 +1,7 @@
 // Estimates a Commander deck's bracket (Wizards' 1–5 power scale). Game Changers come from the
-// official list in gameChangers.ts; mass land denial, extra turns and two-card combos come from
-// Commander Spellbook's /estimate-bracket endpoint.
+// official list in gameChangers.ts; two-card combos come from Commander Spellbook's
+// /estimate-bracket endpoint, and so do mass land denial and extra turns, after a check against the
+// reviewed lists in bracketCardLists.ts.
 //
 // The rules, as of the December 14, 2026 update:
 //   1 Exhibition, 2 Battlecruiser: no Game Changers, two-card combos, mass land denial or intent to
@@ -12,6 +13,7 @@
 // The cards alone can't tell bracket 1 from 2 (that's about the deck's theme and intent), so the
 // answer is the lowest bracket the list is allowed in: 2, 3, 4 or 5.
 
+import { isMassLandDenial, isReviewedNotExtraTurn, isReviewedNotMassLandDenial } from './bracketCardLists'
 import { findGameChangers } from './gameChangers'
 
 export type BracketNumber = 1 | 2 | 3 | 4 | 5
@@ -94,6 +96,25 @@ export function withGameChangers(facts: BracketFacts, cardNames: Iterable<string
   return { ...facts, gameChangers: found.all, fastManaGameChangers: found.fastMana }
 }
 
+/** Corrects Spellbook's mass land denial and extra turn flags with the reviewed lists
+ *  (bracketCardLists.ts). Like withGameChangers, done every time a bracket is shown. */
+export function withReviewedCards(facts: BracketFacts, cardNames: Iterable<string>): BracketFacts {
+  // A double-faced card can be spelled differently by Spellbook and the deck, so flagged cards keep
+  // Spellbook's spelling and the deck only adds the ones it didn't flag.
+  const flagged = facts.massLandDenial.filter((name) => !isReviewedNotMassLandDenial(name))
+  const fronts = new Set(flagged.map(frontFace))
+  const missed = [...cardNames].filter((name) => isMassLandDenial(name) && !fronts.has(frontFace(name)))
+  return {
+    ...facts,
+    massLandDenial: unique([...flagged, ...missed]),
+    extraTurns: facts.extraTurns.filter((name) => !isReviewedNotExtraTurn(name)),
+  }
+}
+
+function frontFace(name: string): string {
+  return name.split(' // ')[0].toLowerCase()
+}
+
 /** Pulls BracketFacts out of an /estimate-bracket response. Anything malformed is skipped.
  *  Spellbook's own Game Changer flags are kept only as a fallback; see withGameChangers. */
 export function parseBracketResponse(raw: unknown): BracketFacts {
@@ -114,10 +135,12 @@ export function parseBracketResponse(raw: unknown): BracketFacts {
     if (names.length === 0) continue
     // "relevant" is Spellbook's flag for a combo that actually wins or locks the game, as opposed
     // to, say, an infinite but harmless loop.
-    // Its "definitelyTwoCard" leaves the commander out of the count, so commander + two cards is
-    // flagged too: the pieces are counted here as well.
+    // "arguablyTwoCard" is a two-card combo that needs some setup first, such as Freed from the Real
+    // + Sanctum Weaver; the rules make no exception for those. Both flags leave the commander out of
+    // the count, so commander + two cards is flagged too: the pieces are counted here as well.
     if (entry.relevant === true) {
-      if (entry.definitelyTwoCard === true && count <= 2) facts.twoCardCombos.push(names)
+      const twoCard = entry.definitelyTwoCard === true || entry.arguablyTwoCard === true
+      if (twoCard && count <= 2) facts.twoCardCombos.push(names)
       else if (count === 3) facts.threeCardCombos.push(names)
     }
     if (entry.extraTurn === true) facts.extraTurnCombos.push(names)
